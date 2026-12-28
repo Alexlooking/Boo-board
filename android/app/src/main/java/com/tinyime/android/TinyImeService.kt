@@ -205,7 +205,12 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         val disp = if (langMode == InputLangMode.ZH_HANT) engine.openCc.convert(done.fullCanonical) else done.fullCanonical
         currentInputConnection?.commitText(disp, 1)
         lastCommitPinyin = done.fullPinyin; lastCommitCanonical = done.fullCanonical; lastCommitAtMs = System.currentTimeMillis()
-        engine.recordCommit(done.fullPinyin, done.fullCanonical, isSecureInput, if (done.isMultiStep || done.isCloud) 3 else 1)
+        engine.recordCommit(
+            done.fullPinyin,
+            done.fullCanonical,
+            isSecureInput,
+            if (done.fullCanonical.length >= 2 && (done.isMultiStep || done.isCloud)) 3 else 1
+        )
         currentCandidates = emptyList()
         panelController?.apply { setSingleCharFilter(false); if (activePanel == ActivePanel.EXPANDED) showPanel(ActivePanel.KEYBOARD) }
         updateCandidateUi()
@@ -264,7 +269,7 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         btnTradToggle?.text = if (langMode == InputLangMode.ZH_HANT) "繁" else "简"
         btnLangMode?.text = if (isZh) "中/En" else "En/中"
         val rows = when (page) {
-            KeyboardPage.ALPHA -> KeyboardLayouts.buildAlphaRows(shifted, InputHostHelper.spaceLabelFor(langMode), enterIcon, if (isZh) "，" else ",", if (isZh) "。" else ".")
+            KeyboardPage.ALPHA -> KeyboardLayouts.buildAlphaRows(shifted, InputHostHelper.spaceLabelFor(langMode), enterIcon, if (isZh) "，" else ",", if (isZh) "。" else ".", isZh)
             KeyboardPage.SYMBOLS -> KeyboardLayouts.buildSymbolRows(isZh, enterIcon)
             KeyboardPage.NUMPAD -> KeyboardLayouts.buildNumpadRows(enterIcon)
         }

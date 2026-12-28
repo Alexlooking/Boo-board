@@ -66,7 +66,7 @@ class CloudPinyinClient {
     }
 
     private fun recordHit(py: String, words: List<String>, provider: String): List<String> {
-        val clean = words.distinct().take(5)
+        val clean = words.distinct().take(2)
         synchronized(cacheLock) { cache[py] = clean }
         hits.incrementAndGet()
         lastProvider = provider
@@ -76,7 +76,7 @@ class CloudPinyinClient {
 
     private fun fetchBaidu(py: String): List<String> {
         val enc = URLEncoder.encode(py, "UTF-8")
-        val url = "https://olime.baidu.com/py?input=$enc&inputtype=py&bg=0&ed=6&result=hanzi&resultcoding=utf-8&ch_en=0&clientinfo=web&version=1"
+        val url = "https://olime.baidu.com/py?input=$enc&inputtype=py&bg=0&ed=4&result=hanzi&resultcoding=utf-8&ch_en=0&clientinfo=web&version=1"
         val body = httpGet(url)
         val root = JSONObject(body)
         if (root.optString("status") != "T") return emptyList()
@@ -91,7 +91,7 @@ class CloudPinyinClient {
 
     private fun fetchGoogle(py: String): List<String> {
         val enc = URLEncoder.encode(py, "UTF-8")
-        val url = "https://inputtools.google.com/request?text=$enc&itc=zh-t-i0-pinyin&num=6&cp=0&cs=1&ie=utf-8&oe=utf-8"
+        val url = "https://inputtools.google.com/request?text=$enc&itc=zh-t-i0-pinyin&num=4&cp=0&cs=1&ie=utf-8&oe=utf-8"
         val body = httpGet(url)
         val arr = JSONArray(body)
         if (arr.optString(0) != "SUCCESS") return emptyList()

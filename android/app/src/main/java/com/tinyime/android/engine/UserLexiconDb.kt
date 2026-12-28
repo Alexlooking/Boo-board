@@ -67,7 +67,7 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         val entries = cache[pinyin] ?: return emptyList()
         return entries.values.map { e ->
             val ageDays = ((nowMs - e.lastTs).coerceAtLeast(0L)) / 86_400_000.0
-            val score = (3.2 * ln(1.0 + e.freq) * exp(-0.02 * ageDays)).toFloat()
+            val score = (1.2 * ln(1.0 + e.freq) * exp(-0.02 * ageDays)).toFloat().coerceAtMost(3.5f)
             e.word to score
         }.sortedByDescending { it.second }
     }

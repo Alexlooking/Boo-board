@@ -99,10 +99,18 @@ class ComposingSession {
     companion object {
         fun mergeCloudCandidates(existing: List<CandidateItem>, cloud: List<CandidateItem>): List<CandidateItem> {
             val seen = HashSet<String>(existing.size + cloud.size + 4)
-            val out = ArrayList<CandidateItem>(existing.size + cloud.size)
+            val out = ArrayList<CandidateItem>(existing.size + 2)
             for (c in existing) if (c.isUserExact && seen.add(c.display)) out.add(c)
-            for (c in cloud) if (seen.add(c.display)) out.add(c)
-            for (c in existing) if (!c.isUserExact && seen.add(c.display)) out.add(c)
+            val localTop1 = existing.firstOrNull { !it.isUserExact && !it.isCloud }
+            if (localTop1 != null && seen.add(localTop1.display)) out.add(localTop1)
+            var cloudAdded = 0
+            for (c in cloud) {
+                if (seen.add(c.display)) {
+                    out.add(c)
+                    if (++cloudAdded >= 2) break
+                }
+            }
+            for (c in existing) if (seen.add(c.display)) out.add(c)
             return out
         }
     }

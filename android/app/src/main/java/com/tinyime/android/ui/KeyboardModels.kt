@@ -47,16 +47,32 @@ object KeyboardLayouts {
         KeySpec("m", "m", "?", "?")
     )
 
+    private val cnPunctMap = mapOf(
+        "!" to "！", "?" to "？", ":" to "：", ";" to "；", "(" to "（", ")" to "）"
+    )
+
+    private fun localizeRow(row: List<KeySpec>, shifted: Boolean, isChinese: Boolean): List<KeySpec> =
+        row.map { k ->
+            val lp = if (isChinese) cnPunctMap[k.longPressOutput] ?: k.longPressOutput else k.longPressOutput
+            k.copy(
+                label = if (shifted) k.label.uppercase() else k.label,
+                output = if (shifted) k.output.uppercase() else k.output,
+                subHint = if (k.subHint.isEmpty()) "" else lp,
+                longPressOutput = lp
+            )
+        }
+
     fun buildAlphaRows(
         shifted: Boolean,
         spaceLabel: String,
         enterIcon: KeyIcon,
         comma: String,
-        period: String
+        period: String,
+        isChinese: Boolean = true
     ): List<List<KeySpec>> {
-        val r1 = if (shifted) row1Alpha.map { it.copy(label = it.label.uppercase(), output = it.output.uppercase()) } else row1Alpha
-        val r2 = if (shifted) row2Alpha.map { it.copy(label = it.label.uppercase(), output = it.output.uppercase()) } else row2Alpha
-        val r3Letters = if (shifted) row3Letters.map { it.copy(label = it.label.uppercase(), output = it.output.uppercase()) } else row3Letters
+        val r1 = localizeRow(row1Alpha, shifted, isChinese)
+        val r2 = localizeRow(row2Alpha, shifted, isChinese)
+        val r3Letters = localizeRow(row3Letters, shifted, isChinese)
         val r3 = listOf(
             KeySpec("", "", weight = 1.45f, isFunc = true, icon = if (shifted) KeyIcon.SHIFT_LOCKED else KeyIcon.SHIFT, action = KeyAction.SHIFT)
         ) + r3Letters + listOf(

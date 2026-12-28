@@ -119,8 +119,9 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
             val maxEnd = minOf(n, i + 24)
             for (j in (i + 1)..maxEnd) {
                 val sub = s.substring(i, j)
-                val userHits = if (includeUserDict) userDb.getBoostCandidates(sub) else emptyList()
                 val dictHits = snap.zhLexicon[sub]
+                val userRaw = if (includeUserDict) userDb.getBoostCandidates(sub) else emptyList()
+                val userHits = calibrateUserDpEntries(sub, n, userRaw, dictHits, snap)
                 if (userHits.isEmpty() && dictHits == null) continue
                 if (userHits.isNotEmpty()) expandEntries(userHits, active, dp[j], snap.bigrams)
                 if (dictHits != null) expandEntries(dictHits, active, dp[j], snap.bigrams)
@@ -131,7 +132,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
         val seen = HashSet<String>(96)
         if (includeUserDict) {
             for ((w, sc) in userDb.getBoostCandidates(s)) {
-                if (seen.add(w)) out.add(ScoredCandidate(w, sc + 50f, n, isUserExact = true))
+                if (w.length >= 2 && seen.add(w)) out.add(ScoredCandidate(w, sc + 50f, n, isUserExact = true))
             }
         }
 
@@ -153,6 +154,29 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
         if (out.isEmpty()) out.add(ScoredCandidate(s, -20f, n))
 
         synchronized(cacheLock) { decodeCache[cacheKey] = out }
+        return out
+    }
+
+    private fun calibrateUserDpEntries(
+        sub: String,
+        totalLen: Int,
+        userRaw: List<Pair<String, Float>>,
+        dictHits: List<Pair<String, Float>>?,
+        snap: LexiconData
+    ): List<Pair<String, Float>> {
+        if (userRaw.isEmpty()) return emptyList()
+        val out = ArrayList<Pair<String, Float>>(userRaw.size)
+        for ((w, bonus) in userRaw) {
+            if (w.length >= 2) {
+                val base = dictHits?.firstOrNull { it.first == w }?.second ?: (-7.2f - 0.3f * w.length)
+                out.add(w to (base + bonus).coerceAtMost(-3.2f))
+            } else if (sub.length == totalLen) {
+                val base = dictHits?.firstOrNull { it.first == w }?.second
+                    ?: snap.singleCharLexicon[sub]?.firstOrNull { it.first == w }?.second
+                    ?: -9.5f
+                out.add(w to (base + bonus.coerceAtMost(2.2f)).coerceAtMost(-4.2f))
+            }
+        }
         return out
     }
 

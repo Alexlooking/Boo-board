@@ -29,6 +29,11 @@ class GboardKeyboardView @JvmOverloads constructor(
 
     private data class PointerTrack(
         var key: DrawnKey,
+        val startKey: DrawnKey,
+        val downX: Float,
+        val downY: Float,
+        var flickPreviewing: Boolean = false,
+        var flickTriggered: Boolean = false,
         var longPressHandled: Boolean = false,
         var committed: Boolean = false
     )
@@ -51,6 +56,8 @@ class GboardKeyboardView @JvmOverloads constructor(
     private val handler = Handler(Looper.getMainLooper())
     private val cursorStepPx = dp(14f)
     private val touchSlopPx = dp(18f)
+    private val flickPreviewPx = dp(14f)
+    private val flickCommitPx = dp(24f)
     private val snapSlopSq = dp(22f) * dp(22f)
     private val kbLoc = IntArray(2)
     private val ovLoc = IntArray(2)
@@ -110,7 +117,7 @@ class GboardKeyboardView @JvmOverloads constructor(
                 handler.removeCallbacks(longPressTask); handler.removeCallbacks(backspaceRepeatTask)
                 activePointers.clear()
                 val k = findKey(event.x, event.y) ?: return false
-                beginPointer(event.getPointerId(0), k, event.x, allowLongPress = true)
+                beginPointer(event.getPointerId(0), k, event.x, event.y, allowLongPress = true)
                 invalidate()
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -118,7 +125,8 @@ class GboardKeyboardView @JvmOverloads constructor(
                 commitPendingCharPointers()
                 val idx = event.actionIndex
                 val px = event.getX(idx)
-                findKey(px, event.getY(idx))?.let { beginPointer(event.getPointerId(idx), it, px, allowLongPress = false) }
+                val py = event.getY(idx)
+                findKey(px, py)?.let { beginPointer(event.getPointerId(idx), it, px, py, allowLongPress = false) }
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> handleMove(event)
@@ -146,12 +154,12 @@ class GboardKeyboardView @JvmOverloads constructor(
         return true
     }
 
-    private fun beginPointer(pid: Int, k: DrawnKey, x: Float, allowLongPress: Boolean) {
-        activePointers[pid] = PointerTrack(k)
+    private fun beginPointer(pid: Int, k: DrawnKey, x: Float, y: Float, allowLongPress: Boolean) {
+        activePointers[pid] = PointerTrack(k, k, x, y)
         primaryPointerId = pid; downX = x; lastSpaceX = x; spaceMoved = false
         fireHaptic()
         if (!k.spec.isFunc && k.spec.action == KeyAction.CHAR) showOverlayPreview(k, k.spec.label)
-        if (allowLongPress && k.spec.longPressOutput.isNotEmpty()) handler.postDelayed(longPressTask, 460L)
+        if (allowLongPress && k.spec.longPressOutput.isNotEmpty()) handler.postDelayed(longPressTask, 320L)
         if (k.spec.action == KeyAction.BACKSPACE) {
             listener?.onAction(KeyAction.BACKSPACE)
             handler.postDelayed(backspaceRepeatTask, 380L)
@@ -164,7 +172,10 @@ class GboardKeyboardView @JvmOverloads constructor(
             val track = it.next().value
             if (!track.committed && !track.longPressHandled && track.key.spec.action == KeyAction.CHAR) {
                 track.committed = true
-                listener?.onKeyOutput(track.key.spec.output)
+                val out = if (track.flickTriggered && track.startKey.spec.longPressOutput.isNotEmpty()) {
+                    track.startKey.spec.longPressOutput
+                } else track.key.spec.output
+                listener?.onKeyOutput(out)
                 it.remove()
             }
         }
@@ -191,20 +202,48 @@ class GboardKeyboardView @JvmOverloads constructor(
             }
             return
         }
-        if (activePointers.size == 1 && !track.committed && !track.longPressHandled && track.key.spec.action == KeyAction.CHAR) {
-            val slid = findKey(x, y)
-            if (slid != null && !slid.spec.isFunc && slid.spec.action == KeyAction.CHAR && slid !== track.key) {
-                handler.removeCallbacks(longPressTask)
-                track.key = slid
-                showOverlayPreview(slid, slid.spec.label)
-                if (slid.spec.longPressOutput.isNotEmpty()) handler.postDelayed(longPressTask, 460L)
-                invalidate()
+        if (activePointers.size == 1 && !track.committed && !track.longPressHandled) {
+            if (track.startKey.spec.longPressOutput.isNotEmpty()) {
+                val dyUp = track.downY - y
+                val dxAbs = abs(x - track.downX)
+                if (dyUp >= flickPreviewPx && dyUp > dxAbs * 1.2f) {
+                    handler.removeCallbacks(longPressTask)
+                    track.flickPreviewing = true
+                    track.key = track.startKey
+                    showOverlayPreview(track.startKey, track.startKey.spec.longPressOutput)
+                    if (dyUp >= flickCommitPx && !track.flickTriggered) {
+                        track.flickTriggered = true
+                        fireHaptic()
+                    }
+                    invalidate()
+                    return
+                }
+                if (track.flickPreviewing) {
+                    track.flickPreviewing = false
+                    track.flickTriggered = false
+                    if (!track.startKey.spec.isFunc) showOverlayPreview(track.startKey, track.startKey.spec.label)
+                    else previewOverlay?.hide()
+                }
+            }
+            if (track.key.spec.action == KeyAction.CHAR) {
+                val slid = findKey(x, y)
+                if (slid != null && !slid.spec.isFunc && slid.spec.action == KeyAction.CHAR && slid !== track.key) {
+                    handler.removeCallbacks(longPressTask)
+                    track.key = slid
+                    showOverlayPreview(slid, slid.spec.label)
+                    if (slid.spec.longPressOutput.isNotEmpty()) handler.postDelayed(longPressTask, 320L)
+                    invalidate()
+                }
             }
         }
     }
 
     private fun dispatchTrack(track: PointerTrack) {
         track.committed = true
+        if (track.flickTriggered && track.startKey.spec.longPressOutput.isNotEmpty()) {
+            listener?.onKeyOutput(track.startKey.spec.longPressOutput)
+            return
+        }
         when (val action = track.key.spec.action) {
             KeyAction.BACKSPACE -> Unit
             KeyAction.SPACE -> if (!spaceMoved) listener?.onAction(KeyAction.SPACE)
