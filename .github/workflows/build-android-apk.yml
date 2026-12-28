@@ -1,0 +1,73 @@
+name: Build TinyIME Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      assets_url:
+        description: 'Optional direct URL to tinyime_assets_v2.zip (overrides repo variable TINYIME_ASSETS_URL)'
+        required: false
+        default: ''
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Download and inject V2 offline assets
+        env:
+          INPUT_URL: ${{ github.event.inputs.assets_url }}
+          VAR_URL: ${{ vars.TINYIME_ASSETS_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ASSETS_DIR="android/app/src/main/assets/tinyime"
+          mkdir -p "$ASSETS_DIR"
+          TARGET_URL="${INPUT_URL:-$VAR_URL}"
+          if [ -n "$TARGET_URL" ]; then
+            echo "Downloading assets from custom URL..."
+            curl -fL --retry 3 "$TARGET_URL" -o /tmp/tinyime_assets.zip
+          elif gh release download --repo "${{ github.repository }}" --pattern 'tinyime_assets_v2.zip' --output /tmp/tinyime_assets.zip 2>/dev/null; then
+            echo "Downloaded tinyime_assets_v2.zip from latest GitHub Release."
+          fi
+
+          if [ -f /tmp/tinyime_assets.zip ]; then
+            unzip -o /tmp/tinyime_assets.zip -d "$ASSETS_DIR"
+            rm -f /tmp/tinyime_assets.zip
+            test -f "$ASSETS_DIR/tinyime_fast12m_int8.onnx"
+            test -f "$ASSETS_DIR/lexicon_zh_clean.tsv.gz"
+            ls -lh "$ASSETS_DIR"
+          else
+            echo "::warning::No release asset tinyime_assets_v2.zip found yet; building skeleton APK without offline model weights."
+          fi
+
+      - name: Build Debug APK
+        run: gradle -p android assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TinyIME-v2-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

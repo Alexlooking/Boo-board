@@ -1,0 +1,22 @@
+.DS_Store
+__pycache__/
+*.pyc
+TinyIME_local/
+TinyIME_v2/
+
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+
+# Do not commit large binary model/lexicon assets into Git
+android/app/src/main/assets/tinyime/*.onnx
+android/app/src/main/assets/tinyime/*.tsv.gz
+android/app/src/main/assets/tinyime/*.json
+*.onnx
+*.pt
+*.bin
+*.zip
+*.tsv.gz
