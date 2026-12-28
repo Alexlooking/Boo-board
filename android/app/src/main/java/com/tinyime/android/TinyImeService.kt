@@ -69,12 +69,9 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         super.onComputeInsets(outInsets)
         val pc = panelController ?: return
         val decorH = window?.window?.decorView?.height ?: 0
-        if (!pc.isFloating() || decorH <= 0) return
-        outInsets.contentTopInsets = decorH; outInsets.visibleTopInsets = decorH
-        if (pc.getFloatingCardRectInWindow(tmpFloatRect)) {
-            outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
-            outInsets.touchableRegion.set(tmpFloatRect)
-        }
+        InputHostHelper.applyImeInsets(
+            outInsets, decorH, pc.isFloating(), pc.getFloatingCardRectInWindow(tmpFloatRect), tmpFloatRect, pc.composingTabHeightPx()
+        )
     }
 
     override fun onCreateInputView(): View {
@@ -88,8 +85,8 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         btnLangMode = root.findViewById(R.id.btnLangMode)
         tvModelBadge = root.findViewById(R.id.tvModelBadge)
 
-        stripAdapter = CandidateAdapter { onCandidatePicked(it) }
-        expandedAdapter = CandidateAdapter { onCandidatePicked(it) }
+        stripAdapter = CandidateAdapter(isGrid = false) { onCandidatePicked(it) }
+        expandedAdapter = CandidateAdapter(isGrid = true) { onCandidatePicked(it) }
         root.findViewById<RecyclerView>(R.id.rvCandidates).apply { layoutManager = LinearLayoutManager(themedCtx, RecyclerView.HORIZONTAL, false); adapter = stripAdapter }
         root.findViewById<RecyclerView>(R.id.rvExpandedCandidates).apply { layoutManager = GridLayoutManager(themedCtx, 4); adapter = expandedAdapter }
         keyboardView?.apply { listener = this@TinyImeService; previewOverlay = root.findViewById(R.id.keyPreviewOverlay); onTouchLatencyMs = { engine.recordTouchLatency(it) } }
@@ -260,6 +257,7 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
     private fun updateCandidateUi() {
         val hasComp = session.isNotEmpty()
         tvComposing?.text = session.composingLine(isSecureInput, langMode == InputLangMode.ZH_HANT, engine.openCc)
+        tvComposing?.visibility = if (hasComp) View.VISIBLE else View.INVISIBLE
         toolbarRow?.visibility = if (hasComp) View.GONE else View.VISIBLE
         candidateContainer?.visibility = if (hasComp) View.VISIBLE else View.GONE
         stripAdapter.submitList(currentCandidates); refreshExpandedList()

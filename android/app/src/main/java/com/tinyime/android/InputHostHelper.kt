@@ -1,5 +1,7 @@
 package com.tinyime.android
 
+import android.graphics.Rect
+import android.inputmethodservice.InputMethodService
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import com.tinyime.android.engine.CandidateItem
@@ -54,4 +56,30 @@ object InputHostHelper {
 
     fun filterForGrid(items: List<CandidateItem>, singleCharOnly: Boolean): List<CandidateItem> =
         if (singleCharOnly) items.filter { it.canonical.length == 1 } else items
+
+    fun applyImeInsets(
+        outInsets: InputMethodService.Insets,
+        decorH: Int,
+        isFloating: Boolean,
+        hasFloatRect: Boolean,
+        floatRect: Rect,
+        tabHeightPx: Int
+    ) {
+        if (decorH <= 0) return
+        if (isFloating) {
+            outInsets.contentTopInsets = decorH
+            outInsets.visibleTopInsets = decorH
+            if (hasFloatRect) {
+                outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION
+                outInsets.touchableRegion.set(floatRect)
+            }
+            return
+        }
+        if (outInsets.contentTopInsets < decorH) {
+            val top = (outInsets.contentTopInsets + tabHeightPx).coerceAtMost(decorH)
+            outInsets.contentTopInsets = top
+            outInsets.visibleTopInsets = top
+            outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_VISIBLE
+        }
+    }
 }

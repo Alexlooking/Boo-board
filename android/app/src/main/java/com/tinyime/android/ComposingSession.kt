@@ -1,6 +1,7 @@
 package com.tinyime.android
 
 import com.tinyime.android.engine.CandidateItem
+import com.tinyime.android.engine.FuzzyPinyinMatcher
 import com.tinyime.android.engine.OpenCcConverter
 
 data class CompletedCommit(
@@ -92,8 +93,15 @@ class ComposingSession {
         if (isTrad) openCc.convert(lockedCanonical()) else lockedCanonical()
 
     fun composingLine(isSecure: Boolean, isTrad: Boolean, openCc: OpenCcConverter): String {
-        val text = lockedDisplay(isTrad, openCc) + remainingText()
-        return if (isSecure) "🔒 无痕输入: $text" else text
+        val locked = lockedDisplay(isTrad, openCc)
+        val remRaw = remainingText()
+        val rem = if (remRaw.isEmpty()) "" else FuzzyPinyinMatcher.formatPinyinWithSpaces(remRaw)
+        val text = when {
+            locked.isEmpty() -> rem
+            rem.isEmpty() -> locked
+            else -> "$locked $rem"
+        }
+        return if (isSecure) "🔒 $text" else text
     }
 
     companion object {

@@ -143,4 +143,33 @@ object FuzzyPinyinMatcher {
         }
         return out
     }
+
+    fun formatPinyinWithSpaces(raw: String): String {
+        val s = raw.lowercase().filter { it in 'a'..'z' }
+        if (s.isEmpty()) return raw
+        val exact = splitSyllables(s, -1, VALID_SYLLABLES)
+            .ifEmpty { splitSyllables(s, -1, FUZZY_EXTRA_SYLLABLES) }
+        if (exact.isNotEmpty()) return exact.joinToString(" ")
+
+        val parts = ArrayList<String>(8)
+        var i = 0
+        while (i < s.length) {
+            var matched = ""
+            for (j in minOf(s.length, i + 6) downTo (i + 1)) {
+                val sub = s.substring(i, j)
+                if (VALID_SYLLABLES.contains(sub) || FUZZY_EXTRA_SYLLABLES.contains(sub)) {
+                    matched = sub
+                    break
+                }
+            }
+            if (matched.isNotEmpty()) {
+                parts.add(matched)
+                i += matched.length
+            } else {
+                parts.add(s.substring(i))
+                break
+            }
+        }
+        return parts.joinToString(" ")
+    }
 }

@@ -1,19 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ime_bg">#1B1B1B</color>
-    <color name="ime_strip_bg">#1B1B1B</color>
-    <color name="ime_key_bg">#333438</color>
-    <color name="ime_key_pressed">#46484E</color>
-    <color name="ime_func_bg">#26272A</color>
-    <color name="ime_func_pressed">#383A40</color>
-    <color name="ime_key_shadow">#151517</color>
-    <color name="ime_accent_bg">#7CACF8</color>
-    <color name="ime_accent_pressed">#A8C7FA</color>
-    <color name="ime_accent_fg">#062E6F</color>
-    <color name="ime_text_primary">#F1F3F4</color>
-    <color name="ime_text_secondary">#9AA0A6</color>
-    <color name="ime_popup_bg">#3E4046</color>
-    <color name="ime_chip_selected_bg">#303C4E</color>
+    <color name="ime_bg">#292E32</color>
+    <color name="ime_strip_bg">#292E32</color>
+    <color name="ime_composing_bg">#373C40</color>
+    <color name="ime_key_bg">#474C4F</color>
+    <color name="ime_key_pressed">#5D6368</color>
+    <color name="ime_func_bg">#373C40</color>
+    <color name="ime_func_pressed">#4A5054</color>
+    <color name="ime_key_shadow">#1C2023</color>
+    <color name="ime_accent_bg">#5C97F5</color>
+    <color name="ime_accent_pressed">#7AAAF7</color>
+    <color name="ime_accent_fg">#FFFFFF</color>
+    <color name="ime_text_primary">#FBFCFE</color>
+    <color name="ime_text_candidate">#DCE1E6</color>
+    <color name="ime_text_secondary">#C4C9CE</color>
+    <color name="ime_popup_bg">#343A3F</color>
+    <color name="ime_chip_selected_bg">#3A485C</color>
     <color name="ime_chip_selected_fg">#A8C7FA</color>
-    <color name="ime_divider">#28292D</color>
+    <color name="ime_divider">#3F4448</color>
 </resources>

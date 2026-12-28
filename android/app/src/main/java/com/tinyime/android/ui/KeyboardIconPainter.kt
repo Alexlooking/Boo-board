@@ -17,14 +17,19 @@ object KeyboardIconPainter {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
+    private val miniStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val miniRect = RectF()
     private val path = Path()
 
     fun draw(canvas: Canvas, icon: KeyIcon, rect: RectF, color: Int, density: Float) {
         val cx = rect.centerX()
         val cy = rect.centerY()
-        val u = minOf(rect.width(), rect.height()) * 0.24f
+        val u = minOf(rect.width(), rect.height()) * 0.255f
         strokePaint.color = color
-        strokePaint.strokeWidth = 1.85f * density
+        strokePaint.strokeWidth = 2.1f * density
         fillPaint.color = color
 
         when (icon) {
@@ -107,5 +112,17 @@ object KeyboardIconPainter {
         val r = u * 0.62f
         canvas.drawCircle(cx - u * 0.15f, cy - u * 0.15f, r, strokePaint)
         canvas.drawLine(cx + u * 0.28f, cy + u * 0.28f, cx + u * 0.85f, cy + u * 0.85f, strokePaint)
+    }
+
+    fun drawMiniSmiley(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int, density: Float) {
+        miniStrokePaint.color = color
+        miniStrokePaint.strokeWidth = 1.15f * density
+        fillPaint.color = color
+        canvas.drawCircle(cx, cy, r, miniStrokePaint)
+        val dotR = r * 0.14f
+        canvas.drawCircle(cx - r * 0.34f, cy - r * 0.22f, dotR, fillPaint)
+        canvas.drawCircle(cx + r * 0.34f, cy - r * 0.22f, dotR, fillPaint)
+        miniRect.set(cx - r * 0.52f, cy - r * 0.38f, cx + r * 0.52f, cy + r * 0.56f)
+        canvas.drawArc(miniRect, 20f, 140f, false, miniStrokePaint)
     }
 }

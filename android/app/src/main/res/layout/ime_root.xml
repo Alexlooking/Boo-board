@@ -2,19 +2,47 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/imeRoot"
     android:layout_width="match_parent"
-    android:layout_height="346dp">
+    android:layout_height="372dp">
 
     <FrameLayout
         android:id="@+id/imeCard"
         android:layout_width="match_parent"
-        android:layout_height="346dp"
-        android:background="@color/ime_bg">
+        android:layout_height="372dp">
 
         <LinearLayout
-            android:id="@+id/cardBodyRow"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:orientation="horizontal">
+            android:orientation="vertical">
+
+            <FrameLayout
+                android:id="@+id/composingTabRow"
+                android:layout_width="match_parent"
+                android:layout_height="26dp"
+                android:background="@android:color/transparent">
+
+                <TextView
+                    android:id="@+id/tvComposing"
+                    android:layout_width="wrap_content"
+                    android:layout_height="26dp"
+                    android:background="@drawable/bg_composing_tab"
+                    android:clickable="false"
+                    android:ellipsize="start"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:paddingHorizontal="12dp"
+                    android:textColor="@color/ime_text_primary"
+                    android:textSize="15sp"
+                    android:visibility="invisible" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:id="@+id/cardBodyRow"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:background="@color/ime_bg"
+                android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/oneHandedGutter"
@@ -93,15 +121,26 @@
                         android:id="@+id/candidateContainer"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
-                        android:orientation="vertical"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
                         android:visibility="gone">
 
-                        <TextView android:id="@+id/tvComposing" android:layout_width="match_parent" android:layout_height="16dp" android:ellipsize="start" android:gravity="center_vertical" android:maxLines="1" android:paddingHorizontal="14dp" android:textColor="@color/ime_accent_bg" android:textSize="11.5sp" />
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvCandidates"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:clipToPadding="false"
+                            android:paddingStart="4dp"
+                            android:paddingEnd="2dp" />
 
-                        <LinearLayout android:id="@+id/candidateRow" android:layout_width="match_parent" android:layout_height="36dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp">
-                            <androidx.recyclerview.widget.RecyclerView android:id="@+id/rvCandidates" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clipToPadding="false" android:paddingHorizontal="4dp" />
-                            <TextView android:id="@+id/btnExpand" android:layout_width="38dp" android:layout_height="32dp" android:background="@drawable/bg_candidate_item" android:gravity="center" android:text="▾" android:textColor="@color/ime_text_secondary" android:textSize="18sp" />
-                        </LinearLayout>
+                        <ImageView
+                            android:id="@+id/btnExpand"
+                            android:layout_width="48dp"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/bg_candidate_strip_item"
+                            android:padding="13dp"
+                            android:src="@drawable/ic_cand_expand" />
                     </LinearLayout>
                 </FrameLayout>
 
@@ -178,10 +217,11 @@
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
+        </LinearLayout>
 
         <com.tinyime.android.ui.KeyPreviewOverlayView
             android:id="@+id/keyPreviewOverlay"
             android:layout_width="match_parent"
-            android:layout_height="346dp" />
+            android:layout_height="372dp" />
     </FrameLayout>
 </FrameLayout>

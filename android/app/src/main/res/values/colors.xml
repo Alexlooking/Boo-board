@@ -2,6 +2,7 @@
 <resources>
     <color name="ime_bg">#ECEFF4</color>
     <color name="ime_strip_bg">#ECEFF4</color>
+    <color name="ime_composing_bg">#DDE3EA</color>
     <color name="ime_key_bg">#FFFFFF</color>
     <color name="ime_key_pressed">#DCE2EA</color>
     <color name="ime_func_bg">#D5DCE6</color>
@@ -11,6 +12,7 @@
     <color name="ime_accent_pressed">#1557B0</color>
     <color name="ime_accent_fg">#FFFFFF</color>
     <color name="ime_text_primary">#1F1F1F</color>
+    <color name="ime_text_candidate">#3C4043</color>
     <color name="ime_text_secondary">#5F6368</color>
     <color name="ime_popup_bg">#FFFFFF</color>
     <color name="ime_chip_selected_bg">#D3E3FD</color>

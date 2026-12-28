@@ -83,8 +83,11 @@ class CloudPinyinClient {
         val pairs = root.optJSONArray("result")?.optJSONArray(0) ?: return emptyList()
         val out = ArrayList<String>(6)
         for (i in 0 until pairs.length()) {
-            val word = pairs.optJSONArray(i)?.optString(0)?.trim().orEmpty()
-            if (isValidCloudWord(word)) out.add(word)
+            val entry = pairs.optJSONArray(i) ?: continue
+            val word = entry.optString(0).trim()
+            val matched = entry.optInt(1, py.length)
+            if (py.length >= 4 && matched < py.length) continue
+            if (isValidCloudWord(word, py)) out.add(word)
         }
         return out
     }
@@ -99,7 +102,7 @@ class CloudPinyinClient {
         val out = ArrayList<String>(6)
         for (i in 0 until cands.length()) {
             val word = cands.optString(i).trim()
-            if (isValidCloudWord(word)) out.add(word)
+            if (isValidCloudWord(word, py)) out.add(word)
         }
         return out
     }
@@ -121,6 +124,6 @@ class CloudPinyinClient {
         }
     }
 
-    private fun isValidCloudWord(w: String): Boolean =
-        w.isNotBlank() && w.length <= 24 && w.any { it in '\u4e00'..'\u9fff' }
+    private fun isValidCloudWord(w: String, py: String): Boolean =
+        w.isNotBlank() && w.length <= 24 && !(w.length == 1 && py.length >= 5) && w.any { it in '\u4e00'..'\u9fff' }
 }

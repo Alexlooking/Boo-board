@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.View
 import androidx.core.content.ContextCompat
@@ -31,11 +32,12 @@ class KeyPreviewOverlayView @JvmOverloads constructor(
     init {
         isClickable = false
         isFocusable = false
-        bgPaint.color = ContextCompat.getColor(context, R.color.ime_popup_bg)
+        bgPaint.color = ContextCompat.getColor(context, R.color.ime_key_pressed)
         borderPaint.color = ContextCompat.getColor(context, R.color.ime_divider)
         borderPaint.strokeWidth = 1f * resources.displayMetrics.density
         textPaint.color = ContextCompat.getColor(context, R.color.ime_text_primary)
-        textPaint.textSize = 22f * resources.displayMetrics.scaledDensity
+        textPaint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textPaint.textSize = 26f * resources.displayMetrics.scaledDensity
     }
 
     fun show(label: String, anchorLeft: Float, anchorTop: Float, anchorRight: Float) {

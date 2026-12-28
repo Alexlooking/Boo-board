@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -44,7 +45,7 @@ class KeyboardPanelController(
     private val panelHost: View = root.findViewById(R.id.panelHost)
     private val overlay: KeyPreviewOverlayView = root.findViewById(R.id.keyPreviewOverlay)
     private val floatingDragBar: View = root.findViewById(R.id.floatingDragBar)
-    private val btnExpand: TextView = root.findViewById(R.id.btnExpand)
+    private val btnExpand: ImageView = root.findViewById(R.id.btnExpand)
     private val tvResizeInfo: TextView = root.findViewById(R.id.tvResizeInfo)
     private val tileCloudToggle: TextView = root.findViewById(R.id.tileCloudToggle)
     private val btnFilterAll: TextView = root.findViewById(R.id.btnFilterAll)
@@ -89,11 +90,13 @@ class KeyboardPanelController(
 
     fun isFloating(): Boolean = layoutMode == LayoutMode.FLOATING
 
+    fun composingTabHeightPx(): Int = dp(26f)
+
     fun getFloatingCardRectInWindow(outRect: Rect): Boolean {
-        if (layoutMode != LayoutMode.FLOATING || imeCard.width <= 0 || imeCard.height <= 0) return false
+        if (layoutMode != LayoutMode.FLOATING || cardBodyRow.width <= 0 || cardBodyRow.height <= 0) return false
         val loc = IntArray(2)
-        imeCard.getLocationInWindow(loc)
-        outRect.set(loc[0], loc[1], loc[0] + imeCard.width, loc[1] + imeCard.height)
+        cardBodyRow.getLocationInWindow(loc)
+        outRect.set(loc[0], loc[1], loc[0] + cardBodyRow.width, loc[1] + cardBodyRow.height)
         return true
     }
 
@@ -111,7 +114,7 @@ class KeyboardPanelController(
     fun showPanel(panel: ActivePanel) {
         activePanel = panel
         panelViews.forEach { (p, v) -> v.visibility = if (p == panel) View.VISIBLE else View.GONE }
-        btnExpand.text = if (panel == ActivePanel.EXPANDED) "▴" else "▾"
+        btnExpand.rotation = if (panel == ActivePanel.EXPANDED) 180f else 0f
         if (panel == ActivePanel.CLIPBOARD) refreshClipboard()
         if (panel == ActivePanel.EMOJI) selectEmojiCategory(currentEmojiCatId)
         if (panel == ActivePanel.MENU) refreshCloudTile()
@@ -243,30 +246,30 @@ class KeyboardPanelController(
         val dm = context.resources.displayMetrics
         val sw = dm.widthPixels; val sh = dm.heightPixels; val floating = isFloating()
         val panelPx = dp(kbHeightDp.toFloat())
-        val cardH = dp(52f) + panelPx + dp(if (floating) 38f else 10f)
+        val cardH = dp(26f) + dp(52f) + panelPx + dp(if (floating) 38f else 10f)
         tvResizeInfo.text = "当前高度: $kbHeightDp dp"
         panelHost.layoutParams = (panelHost.layoutParams as LinearLayout.LayoutParams).apply { height = panelPx }
         overlay.layoutParams = (overlay.layoutParams as FrameLayout.LayoutParams).apply { height = cardH }
 
         val rootLp = imeRoot.layoutParams ?: ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cardH)
+        imeRoot.setBackgroundColor(Color.TRANSPARENT)
+        imeCard.setBackgroundColor(Color.TRANSPARENT)
         if (floating) {
             val fw = (sw * 0.84f).toInt().coerceAtLeast(dp(260f))
             if (floatX < 0) floatX = (sw - fw) / 2
             if (floatY < 0) floatY = (sh - cardH - dp(96f)).coerceAtLeast(dp(48f))
             floatX = floatX.coerceIn(0, (sw - fw).coerceAtLeast(0))
             floatY = floatY.coerceIn(dp(48f), ((sh * 0.90f).toInt() - cardH).coerceAtLeast(dp(48f)))
-            imeRoot.setBackgroundColor(Color.TRANSPARENT)
             rootLp.height = ViewGroup.LayoutParams.MATCH_PARENT
             imeRoot.layoutParams = rootLp
-            imeCard.setBackgroundResource(R.drawable.bg_floating_card)
+            cardBodyRow.setBackgroundResource(R.drawable.bg_floating_card)
             imeCard.layoutParams = FrameLayout.LayoutParams(fw, cardH, Gravity.TOP or Gravity.START).apply { leftMargin = floatX; topMargin = floatY }
             oneHandedGutter.visibility = View.GONE; floatingDragBar.visibility = View.VISIBLE
         } else {
             val bgColor = ContextCompat.getColor(context, R.color.ime_bg)
-            imeRoot.setBackgroundColor(bgColor)
             rootLp.height = cardH
             imeRoot.layoutParams = rootLp
-            imeCard.setBackgroundColor(bgColor)
+            cardBodyRow.setBackgroundColor(bgColor)
             imeCard.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cardH, Gravity.BOTTOM)
             floatingDragBar.visibility = View.GONE
             applyOneHandedGutter(sw)
