@@ -46,6 +46,7 @@ data class EngineMetrics(
 class ImeEngine(context: Context) {
     private val appContext = context.applicationContext
     private val initMutex = Mutex()
+    private val openCcMutex = Mutex()
     private val nnDispatcher = Executors.newSingleThreadExecutor { r ->
         Thread(r, "tinyime-nn").apply { isDaemon = true }
     }.asCoroutineDispatcher()
@@ -90,7 +91,6 @@ class ImeEngine(context: Context) {
                 runCatching {
                     userDb.warmUpCache()
                     decoder.loadFromAssets(appContext)
-                    openCc.loadFromAssets(appContext)
                     scorer.loadFromAssets(appContext)
                 }.onFailure { err ->
                     lastError = "Init: ${err.javaClass.simpleName}: ${err.message}"
@@ -102,8 +102,15 @@ class ImeEngine(context: Context) {
             TinyLog.i(
                 "Engine",
                 "Init done in ${elapsed}ms | lex=${decoder.assetsLoaded}(${decoder.zhWordCount}), " +
-                    "bg=${decoder.bigramCount}, opencc=${openCc.isLoaded}(${openCc.entryCount}), onnx=${scorer.isReady}"
+                    "bg=${decoder.bigramCount}, en=${decoder.enWordCount}, onnx=${scorer.isReady} (opencc lazy)"
             )
+        }
+    }
+
+    suspend fun ensureOpenCcLoaded() {
+        if (openCc.isLoaded) return
+        openCcMutex.withLock {
+            if (!openCc.isLoaded) withContext(Dispatchers.IO) { openCc.loadFromAssets(appContext) }
         }
     }
 

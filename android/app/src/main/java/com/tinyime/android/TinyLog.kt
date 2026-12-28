@@ -18,7 +18,7 @@ object TinyLog {
     private const val MAX_RING_LINES = 250
     private const val MAX_LOG_BYTES = 180L * 1024L
     private const val TRIM_KEEP_BYTES = 90 * 1024
-    private const val LOG_FILE = "tinyime_debug.log"
+    private const val LOG_FILE = "booboard_debug.log"
     private const val CRASH_FILE = "last_crash.txt"
 
     private val lock = Any()
@@ -70,9 +70,9 @@ object TinyLog {
             formatted
         }
         when (level) {
-            "E" -> Log.e("TinyIME/$tag", msg, t)
-            "W" -> Log.w("TinyIME/$tag", msg)
-            else -> Log.i("TinyIME/$tag", msg)
+            "E" -> Log.e("Boo-board/$tag", msg, t)
+            "W" -> Log.w("Boo-board/$tag", msg)
+            else -> Log.i("Boo-board/$tag", msg)
         }
         val ctx = appContext ?: return
         val extra = if (t != null) "\n" + Log.getStackTraceString(t).trimEnd() else ""
@@ -89,7 +89,7 @@ object TinyLog {
         runCatching {
             val now = synchronized(lock) { fullTimeFmt.format(Date()) }
             val report = buildString {
-                appendLine("=== TinyIME Crash ===")
+                appendLine("=== Boo-board Crash ===")
                 appendLine("Time: $now")
                 appendLine("App: ${getVersionString(ctx)}")
                 appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (SDK ${Build.VERSION.SDK_INT})")
@@ -141,7 +141,7 @@ object TinyLog {
     }
 
     fun buildFullReport(context: Context, metricsSummary: String): String = buildString {
-        appendLine("=== TinyIME Diagnostic Report ===")
+        appendLine("=== Boo-board Diagnostic Report ===")
         appendLine("App: ${getVersionString(context)}")
         appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (SDK ${Build.VERSION.SDK_INT}, ABI=${Build.SUPPORTED_ABIS.joinToString(",")})")
         appendLine()

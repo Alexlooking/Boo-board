@@ -14,7 +14,7 @@
             android:id="@+id/tvAppTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="TinyIME 轻言输入法"
+            android:text="Boo-board"
             android:textColor="@color/ime_text_primary"
             android:textSize="21sp"
             android:textStyle="bold" />
@@ -48,14 +48,14 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:text="第 1 步：在系统设置中勾选启用 TinyIME" />
+                android:text="第 1 步：在系统设置中勾选启用 Boo-board" />
 
             <Button
                 android:id="@+id/btnSelectIme"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="第 2 步：将默认输入法切换为 TinyIME" />
+                android:text="第 2 步：将默认输入法切换为 Boo-board" />
         </LinearLayout>
 
         <LinearLayout

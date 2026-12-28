@@ -40,7 +40,7 @@ class SettingsActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("tinyime_prefs", MODE_PRIVATE)
         tvDiagnostics = findViewById(R.id.tvDiagnostics)
         tvLogPreview = findViewById(R.id.tvLogPreview)
-        findViewById<TextView>(R.id.tvAppTitle).text = "TinyIME 轻言输入法 ${TinyLog.getVersionString(this)}"
+        findViewById<TextView>(R.id.tvAppTitle).text = "Boo-board ${TinyLog.getVersionString(this)}"
 
         findViewById<Button>(R.id.btnEnableIme).setOnClickListener {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
@@ -103,7 +103,7 @@ class SettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val report = buildReportOnIo()
             val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("TinyIME Diagnostic Report", report))
+            cm.setPrimaryClip(ClipData.newPlainText("Boo-board Diagnostic Report", report))
             Toast.makeText(this@SettingsActivity, "完整诊断与崩溃日志已复制到剪贴板", Toast.LENGTH_SHORT).show()
         }
     }
@@ -113,10 +113,10 @@ class SettingsActivity : AppCompatActivity() {
             val report = buildReportOnIo()
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "TinyIME Diagnostic Log")
+                putExtra(Intent.EXTRA_SUBJECT, "Boo-board Diagnostic Log")
                 putExtra(Intent.EXTRA_TEXT, report)
             }
-            startActivity(Intent.createChooser(send, "分享 TinyIME 诊断日志"))
+            startActivity(Intent.createChooser(send, "分享 Boo-board 诊断日志"))
         }
     }
 
@@ -132,7 +132,7 @@ class SettingsActivity : AppCompatActivity() {
         appendLine("资产目录:   ${m.assetFiles.joinToString(", ").ifEmpty { "(空)" }}")
         appendLine("词库资产:   ${if (m.assetsLoaded) "✅ ${m.zhWordCount}词 / ${m.bigramCount}二元组 / ${m.enWordCount}英文" else "⚠️ 仅内置精简词库"}")
         appendLine("12.6M ONNX: ${if (m.neuralReady) "✅ INT8 就绪" else "⚠️ 未就绪"}")
-        appendLine("OpenCC繁简: ${if (m.openCcReady) "✅ s2tw ${m.openCcCount}条" else "⚠️ 未就绪"}")
+        appendLine("OpenCC繁简: ${when { m.openCcReady -> "✅ s2tw ${m.openCcCount}条"; m.lastError.contains("OpenCC") -> "⚠️ 加载失败"; else -> "按需加载（切繁体时载入）" }}")
         appendLine("个人词条数: ${m.userWordCount}")
         appendLine("首拍召回:   avg=${"%.2f".format(m.fastAvgMs)} ms | P95=${"%.2f".format(m.fastP95Ms)} ms")
         appendLine("神经重排:   avg=${"%.1f".format(m.nnAvgMs)} ms | P95=${"%.1f".format(m.nnP95Ms)} ms | 超时=${m.nnTimeoutCount} | 跳过=${m.nnSkipCount}")

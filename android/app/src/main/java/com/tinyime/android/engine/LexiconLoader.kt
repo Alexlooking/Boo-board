@@ -34,21 +34,28 @@ internal object LexiconLoader {
         var enEntries = 0
 
         val elapsedMs = measureTimeMillis {
+            var multiWords = 0
             readLines(context, "tinyime/lexicon_zh_clean.tsv", "ZhLex", errs) { line ->
                 val p1 = line.indexOf('\t')
                 val p2 = if (p1 > 0) line.indexOf('\t', p1 + 1) else -1
                 if (p1 > 0 && p2 > p1) {
-                    val py = line.substring(0, p1)
                     val w = line.substring(p1 + 1, p2)
-                    val sc = line.substring(p2 + 1).toFloatOrNull() ?: -10f
-                    val list = zhLex.getOrPut(py) { ArrayList(4) }
-                    if (list.size < 14) { list.add(w to sc); zhEntries++ }
-                    indexPrefix(prefixes, py, w, sc)
+                    if (w.length == 1 || multiWords < 120_000) {
+                        val py = line.substring(0, p1)
+                        val sc = line.substring(p2 + 1).toFloatOrNull() ?: -10f
+                        val list = zhLex.getOrPut(py) { ArrayList(4) }
+                        if (list.size < 14) {
+                            list.add(w to sc)
+                            zhEntries++
+                            if (w.length > 1) multiWords++
+                        }
+                        indexPrefix(prefixes, py, w, sc)
+                    }
                 }
                 true
             }
             readLines(context, "tinyime/bigram_zh.tsv", "Bigram", errs) { line ->
-                if (bgEntries >= 150_000) return@readLines false
+                if (bgEntries >= 80_000) return@readLines false
                 val p1 = line.indexOf('\t')
                 val p2 = if (p1 > 0) line.indexOf('\t', p1 + 1) else -1
                 if (p1 > 0 && p2 > p1) {
@@ -59,6 +66,7 @@ internal object LexiconLoader {
                 true
             }
             readLines(context, "tinyime/lexicon_en.tsv", "EnLex", errs) { line ->
+                if (enEntries >= 30_000) return@readLines false
                 val tab = line.indexOf('\t')
                 if (tab > 1) {
                     val w = line.substring(0, tab)

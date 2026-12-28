@@ -55,6 +55,14 @@ class KeyPreviewOverlayView @JvmOverloads constructor(
         }
     }
 
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = getDefaultSize(suggestedMinimumWidth, widthMeasureSpec)
+        val h = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
+            MeasureSpec.getSize(heightMeasureSpec)
+        } else 0
+        setMeasuredDimension(w, h)
+    }
+
     override fun onDraw(canvas: Canvas) {
         if (activeLabel.isEmpty()) return
         canvas.drawRoundRect(bubbleRect, cornerR, cornerR, bgPaint)

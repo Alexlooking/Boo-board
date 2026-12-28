@@ -65,9 +65,12 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         engine = ImeEngine.getInstance(this)
         if (prefs.getBoolean("trad_default", false)) {
             langMode = InputLangMode.ZH_HANT; lastZhMode = InputLangMode.ZH_HANT
+            serviceScope.launch { engine.ensureOpenCcLoaded() }
         }
         serviceScope.launch { engine.initAsync(); updateModelBadge() }
     }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onCreateInputView(): View {
         val themedCtx = ContextThemeWrapper(this, R.style.Theme_TinyIME)
@@ -225,7 +228,12 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
             if (lastZhMode == InputLangMode.ZH_HANS) InputLangMode.ZH_HANT else InputLangMode.ZH_HANS
         } else if (langMode == InputLangMode.ZH_HANS) InputLangMode.ZH_HANT else InputLangMode.ZH_HANS
         lastZhMode = langMode; refreshKeyboardUi()
-        if (composing.isNotEmpty()) updateDecoding()
+        if (langMode == InputLangMode.ZH_HANT && !engine.openCc.isLoaded) {
+            serviceScope.launch {
+                engine.ensureOpenCcLoaded()
+                if (composing.isNotEmpty() && langMode == InputLangMode.ZH_HANT) updateDecoding()
+            }
+        } else if (composing.isNotEmpty()) updateDecoding()
     }
 
     private fun toggleZhEn() {

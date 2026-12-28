@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TinyIME"
+rootProject.name = "Boo-board"
 include(":app")

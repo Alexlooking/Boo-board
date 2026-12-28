@@ -8,11 +8,11 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.tinyime.android"
+        applicationId = "com.booboard.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3.0-fix"
+        versionCode = 4
+        versionName = "0.3.1-booboard"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
