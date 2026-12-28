@@ -80,13 +80,13 @@ jobs:
             unzip -l "$APK_RAW" | grep -q "assets/tinyime/$req" || { echo "::error::APK missing assets/tinyime/$req"; exit 1; }
           done
           SHORT_SHA=$(git rev-parse --short=7 HEAD)
-          OUT_NAME="Boo-board-v0.5.0-${SHORT_SHA}.apk"
+          OUT_NAME="Boo-board-v0.5.1-${SHORT_SHA}.apk"
           cp "$APK_RAW" "android/app/build/outputs/apk/debug/${OUT_NAME}"
           echo "APK_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Boo-board-v0.5.0-${{ github.run_number }}
+          name: Boo-board-v0.5.1-${{ github.run_number }}
           path: android/app/build/outputs/apk/debug/${{ env.APK_NAME }}
           retention-days: 30
