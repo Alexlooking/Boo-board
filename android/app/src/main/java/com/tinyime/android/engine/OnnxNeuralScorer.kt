@@ -64,14 +64,15 @@ class OnnxNeuralScorer {
         return loaded
     }
 
-    private fun encodeText(text: String, prefixContext: String): IntArray {
+    private fun encodeText(text: String, prefixContext: String): Pair<IntArray, Int> {
         val ids = ArrayList<Int>(text.length + prefixContext.length + 2)
         ids.add(bosId)
         val ctx = if (prefixContext.length > 24) prefixContext.takeLast(24) else prefixContext
         for (ch in ctx) appendCharTokens(ch, ids)
+        val ctxTokenCount = ids.size - 1
         for (ch in text) appendCharTokens(ch, ids)
         ids.add(eosId)
-        return ids.toIntArray()
+        return ids.toIntArray() to ctxTokenCount
     }
 
     private fun appendCharTokens(ch: Char, out: MutableList<Int>) {
@@ -90,7 +91,8 @@ class OnnxNeuralScorer {
         if (!isReady || ortEnv == null || ortSession == null || candidates.isEmpty()) {
             return DoubleArray(candidates.size) { 0.0 }
         }
-        val seqs = candidates.map { encodeText(it, prefixContext) }
+        val encoded = candidates.map { encodeText(it, prefixContext) }
+        val seqs = encoded.map { it.first }
         val batch = seqs.size
         val maxLen = seqs.maxOf { it.size }
         if (maxLen < 2) return DoubleArray(batch) { 0.0 }
@@ -106,10 +108,9 @@ class OnnxNeuralScorer {
             ortSession.run(mapOf("input_ids" to tensor)).use { result ->
                 val outTensor = result.get(0) as OnnxTensor
                 val buf = outTensor.floatBuffer
-                val ctxTokens = if (prefixContext.isEmpty()) 0 else minOf(prefixContext.length, 24)
-                val startT = ctxTokens
                 for (b in 0 until batch) {
                     val seq = seqs[b]
+                    val startT = encoded[b].second
                     var sumLogProb = 0.0
                     for (t in startT until (seq.size - 1)) {
                         val base = (b * maxLen + t) * vocabSize

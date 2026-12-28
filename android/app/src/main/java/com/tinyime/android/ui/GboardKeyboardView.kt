@@ -52,7 +52,7 @@ class GboardKeyboardView @JvmOverloads constructor(
         textSize = 24f
         gravity = Gravity.CENTER
     }
-    private val previewPopup = PopupWindow(previewView, dp(50).toInt(), dp(58).toInt(), false).apply {
+    private val previewPopup = PopupWindow(previewView, dp(50f).toInt(), dp(58f).toInt(), false).apply {
         isTouchable = false
         isClippingEnabled = false
     }
