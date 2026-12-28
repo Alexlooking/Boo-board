@@ -13,12 +13,13 @@ import kotlin.math.ln
 data class UserWordEntry(val pinyin: String, val word: String, val freq: Int, val lastTs: Long)
 
 /**
- * L1 local personal dictionary backed by ConcurrentHashMap (0.02ms UI reads) and async SQLite WAL writes.
+ * L1 local personal dictionary backed by ConcurrentHashMap (full pinyin + initials) and async SQLite WAL.
  */
 class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.db", null, 1) {
     private val cache = ConcurrentHashMap<String, MutableMap<String, UserWordEntry>>()
+    private val abbrCache = ConcurrentHashMap<String, MutableMap<String, UserWordEntry>>()
     private val writeExec = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "tinyime-userdb").apply { isDaemon = true }
+        Thread(r, "booboard-userdb").apply { isDaemon = true }
     }
 
     @Volatile
@@ -47,30 +48,41 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
     fun warmUpCache() {
-        cache.clear()
+        cache.clear(); abbrCache.clear()
         var count = 0
         readableDatabase.rawQuery("SELECT pinyin, word, freq, last_ts FROM user_words", null).use { cur ->
             while (cur.moveToNext()) {
-                val py = cur.getString(0)
-                val w = cur.getString(1)
-                val freq = cur.getInt(2)
-                val ts = cur.getLong(3)
-                cache.getOrPut(py) { ConcurrentHashMap() }[w] = UserWordEntry(py, w, freq, ts)
+                val py = cur.getString(0); val w = cur.getString(1)
+                val entry = UserWordEntry(py, w, cur.getInt(2), cur.getLong(3))
+                cache.getOrPut(py) { ConcurrentHashMap() }[w] = entry
+                indexAbbr(entry)
                 count++
             }
         }
         totalEntries = count
-        TinyLog.i("UserDb", "Warmed up $count personal dictionary entries")
+        TinyLog.i("UserDb", "Warmed up $count personal entries (${abbrCache.size} abbr keys)")
     }
 
-    fun getBoostCandidates(pinyin: String, nowMs: Long = System.currentTimeMillis()): List<Pair<String, Float>> {
-        val entries = cache[pinyin] ?: return emptyList()
-        return entries.values.map { e ->
+    private fun indexAbbr(entry: UserWordEntry) {
+        if (entry.word.length < 2) return
+        val abbr = FuzzyPinyinMatcher.extractInitials(entry.pinyin, entry.word.length) ?: return
+        abbrCache.getOrPut(abbr) { ConcurrentHashMap() }[entry.word] = entry
+    }
+
+    private fun scoreBucket(bucket: Map<String, UserWordEntry>?, nowMs: Long): List<Pair<String, Float>> {
+        if (bucket.isNullOrEmpty()) return emptyList()
+        return bucket.values.map { e ->
             val ageDays = ((nowMs - e.lastTs).coerceAtLeast(0L)) / 86_400_000.0
             val score = (1.2 * ln(1.0 + e.freq) * exp(-0.02 * ageDays)).toFloat().coerceAtMost(3.5f)
             e.word to score
         }.sortedByDescending { it.second }
     }
+
+    fun getBoostCandidates(pinyin: String, nowMs: Long = System.currentTimeMillis()): List<Pair<String, Float>> =
+        scoreBucket(cache[pinyin], nowMs)
+
+    fun getAbbrBoostCandidates(abbr: String, nowMs: Long = System.currentTimeMillis()): List<Pair<String, Float>> =
+        scoreBucket(abbrCache[abbr], nowMs)
 
     fun recordCommit(pinyin: String, word: String, boostWeight: Int = 1) {
         if (pinyin.isBlank() || word.isBlank()) return
@@ -78,22 +90,54 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         val bucket = cache.getOrPut(pinyin) { ConcurrentHashMap() }
         val prev = bucket[word]
         val nextFreq = (prev?.freq ?: 0) + boostWeight.coerceAtLeast(1)
-        bucket[word] = UserWordEntry(pinyin, word, nextFreq, now)
+        val updated = UserWordEntry(pinyin, word, nextFreq, now)
+        bucket[word] = updated
+        indexAbbr(updated)
         if (prev == null) totalEntries++
 
         writeExec.execute {
             runCatching {
                 val cv = ContentValues().apply {
-                    put("pinyin", pinyin)
-                    put("word", word)
-                    put("freq", nextFreq)
-                    put("last_ts", now)
+                    put("pinyin", pinyin); put("word", word); put("freq", nextFreq); put("last_ts", now)
                 }
                 writableDatabase.insertWithOnConflict("user_words", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-            }.onFailure { err ->
-                TinyLog.e("UserDb", "recordCommit failed", err)
-            }
+            }.onFailure { err -> TinyLog.e("UserDb", "recordCommit failed", err) }
         }
+    }
+
+    fun batchImport(entries: List<Triple<String, String, Int>>): Int {
+        val now = System.currentTimeMillis()
+        val accepted = ArrayList<UserWordEntry>(minOf(entries.size, 8000))
+        for ((rawPy, rawW, rawFreq) in entries) {
+            if (accepted.size >= 8000) break
+            val py = rawPy.lowercase().filter { it in 'a'..'z' }
+            val w = rawW.trim()
+            if (py.length !in 2..32 || w.length !in 2..12) continue
+            val bucket = cache.getOrPut(py) { ConcurrentHashMap() }
+            val prev = bucket[w]
+            val freq = maxOf(prev?.freq ?: 0, rawFreq.coerceIn(1, 8))
+            val entry = UserWordEntry(py, w, freq, now)
+            bucket[w] = entry
+            indexAbbr(entry)
+            if (prev == null) totalEntries++
+            accepted.add(entry)
+        }
+        if (accepted.isEmpty()) return 0
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (e in accepted) {
+                val cv = ContentValues().apply {
+                    put("pinyin", e.pinyin); put("word", e.word); put("freq", e.freq); put("last_ts", e.lastTs)
+                }
+                db.insertWithOnConflict("user_words", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        TinyLog.i("UserDb", "Batch imported ${accepted.size} personal words (total=$totalEntries)")
+        return accepted.size
     }
 
     fun penalizeBackspace(pinyin: String, word: String) {
@@ -102,29 +146,30 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         val nextFreq = prev.freq - 2
         if (nextFreq <= 0) {
             bucket.remove(word)
+            if (word.length >= 2) {
+                FuzzyPinyinMatcher.extractInitials(pinyin, word.length)?.let { abbrCache[it]?.remove(word) }
+            }
             totalEntries = (totalEntries - 1).coerceAtLeast(0)
             writeExec.execute {
-                runCatching {
-                    writableDatabase.delete("user_words", "pinyin=? AND word=?", arrayOf(pinyin, word))
-                }.onFailure { err -> TinyLog.e("UserDb", "penalize delete failed", err) }
+                runCatching { writableDatabase.delete("user_words", "pinyin=? AND word=?", arrayOf(pinyin, word)) }
             }
         } else {
-            bucket[word] = prev.copy(freq = nextFreq)
+            val updated = prev.copy(freq = nextFreq)
+            bucket[word] = updated
+            indexAbbr(updated)
             writeExec.execute {
                 runCatching {
                     val cv = ContentValues().apply { put("freq", nextFreq) }
                     writableDatabase.update("user_words", cv, "pinyin=? AND word=?", arrayOf(pinyin, word))
-                }.onFailure { err -> TinyLog.e("UserDb", "penalize update failed", err) }
+                }
             }
         }
     }
 
     fun clearAll() {
-        cache.clear()
-        totalEntries = 0
+        cache.clear(); abbrCache.clear(); totalEntries = 0
         writeExec.execute {
             runCatching { writableDatabase.delete("user_words", null, null) }
-                .onFailure { err -> TinyLog.e("UserDb", "clearAll failed", err) }
         }
     }
 }

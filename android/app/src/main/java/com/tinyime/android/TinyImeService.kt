@@ -169,7 +169,13 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
             currentCandidates = listOf(CandidateItem(lockedDisp, session.lockedCanonical(), 10f, 0, isUserExact = true))
             updateCandidateUi(); return
         }
-        val fast = engine.decodeFast(rem, langMode, isSecureInput)
+        val fast = engine.decodeFast(
+            rem,
+            langMode,
+            isSecureInput,
+            prefs.getBoolean("fuzzy_pinyin", true),
+            prefs.getBoolean("fuzzy_ln_fh", false)
+        )
         currentCandidates = fast; updateCandidateUi()
         if (!isSecureInput && langMode != InputLangMode.EN) launchAsyncRefiners(rem, lockedDisp, fast)
     }

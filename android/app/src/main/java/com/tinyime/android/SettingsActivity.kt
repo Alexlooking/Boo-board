@@ -3,6 +3,7 @@ package com.tinyime.android
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
@@ -10,11 +11,13 @@ import android.widget.Button
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.tinyime.android.engine.EngineMetrics
 import com.tinyime.android.engine.ImeEngine
+import com.tinyime.android.engine.PersonalPackImporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -22,17 +25,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Onboarding, preferences, background-polled live diagnostics, one-tap log copy/share, and test pad.
+ * Onboarding, fuzzy/cloud preferences, private WeChat pack importer, and diagnostics.
  */
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var engine: ImeEngine
     private lateinit var tvDiagnostics: TextView
     private lateinit var tvLogPreview: TextView
+    private lateinit var tvPersonalModelStatus: TextView
     private lateinit var seekKbHeight: SeekBar
     private lateinit var tvKbHeightLabel: TextView
     private var lastRenderedStatus = ""
     private var lastRenderedLog = ""
+
+    private val openPackLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) importSelectedPack(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,18 +51,20 @@ class SettingsActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("tinyime_prefs", MODE_PRIVATE)
         tvDiagnostics = findViewById(R.id.tvDiagnostics)
         tvLogPreview = findViewById(R.id.tvLogPreview)
+        tvPersonalModelStatus = findViewById(R.id.tvPersonalModelStatus)
         findViewById<TextView>(R.id.tvAppTitle).text = "Boo-board ${TinyLog.getVersionString(this)}"
 
         findViewById<Button>(R.id.btnEnableIme).setOnClickListener {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
         }
         findViewById<Button>(R.id.btnSelectIme).setOnClickListener {
-            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showInputMethodPicker()
+            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
         }
 
         bindSwitch(R.id.switchNeuralRerank, prefs, "neural_rerank", true)
         bindSwitch(R.id.switchCloudSearch, prefs, "cloud_search", true)
+        bindSwitch(R.id.switchFuzzyPinyin, prefs, "fuzzy_pinyin", true)
+        bindSwitch(R.id.switchFuzzyLnFh, prefs, "fuzzy_ln_fh", false)
         bindSwitch(R.id.switchTradDefault, prefs, "trad_default", false)
         bindSwitch(R.id.switchHaptic, prefs, "haptic_enabled", true)
         bindSwitch(R.id.switchPopup, prefs, "popup_enabled", true)
@@ -73,10 +83,17 @@ class SettingsActivity : AppCompatActivity() {
         })
 
         findViewById<Button>(R.id.btnClearUserDict).setOnClickListener {
-            engine.userDb.clearAll()
-            engine.decoder.invalidateCache()
+            engine.userDb.clearAll(); engine.decoder.invalidateCache()
             Toast.makeText(this, "已清空本地个人词频记忆", Toast.LENGTH_SHORT).show()
             refreshDiagnosticsOnce()
+        }
+        findViewById<Button>(R.id.btnImportPersonalPack).setOnClickListener { openPackLauncher.launch(arrayOf("*/*")) }
+        findViewById<Button>(R.id.btnResetPersonalModel).setOnClickListener {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { engine.scorer.clearPersonalModel(this@SettingsActivity) }
+                Toast.makeText(this@SettingsActivity, "已恢复内置通用 12.6M 模型", Toast.LENGTH_SHORT).show()
+                refreshDiagnosticsOnce()
+            }
         }
         findViewById<Button>(R.id.btnCopyLog).setOnClickListener { copyFullDiagnostics() }
         findViewById<Button>(R.id.btnShareLog).setOnClickListener { shareFullDiagnostics() }
@@ -88,10 +105,16 @@ class SettingsActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             engine.initAsync()
-            while (isActive) {
-                pullAndRenderDiagnostics()
-                delay(1500L)
-            }
+            while (isActive) { pullAndRenderDiagnostics(); delay(1500L) }
+        }
+    }
+
+    private fun importSelectedPack(uri: Uri) {
+        Toast.makeText(this, "正在离线导入私有微调包...", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) { PersonalPackImporter.importFromUri(this@SettingsActivity, engine, uri) }
+            Toast.makeText(this@SettingsActivity, res.summary, Toast.LENGTH_LONG).show()
+            refreshDiagnosticsOnce()
         }
     }
 
@@ -102,29 +125,21 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun syncHeightSlider(prefs: android.content.SharedPreferences) {
         val h = prefs.getInt("kb_height_dp", 284).coerceIn(220, 360)
-        seekKbHeight.progress = h - 220
-        tvKbHeightLabel.text = "键盘高度: $h dp"
+        seekKbHeight.progress = h - 220; tvKbHeightLabel.text = "键盘高度: $h dp"
     }
 
-    private fun refreshDiagnosticsOnce() {
-        lifecycleScope.launch { pullAndRenderDiagnostics() }
-    }
+    private fun refreshDiagnosticsOnce() { lifecycleScope.launch { pullAndRenderDiagnostics() } }
 
     private suspend fun pullAndRenderDiagnostics() {
-        val (statusText, logTail) = withContext(Dispatchers.IO) {
+        val triple = withContext(Dispatchers.IO) {
             val m = engine.getMetrics()
             val crash = TinyLog.readLastCrash(this@SettingsActivity)
             val tail = TinyLog.readRecentLines(this@SettingsActivity, 24).ifEmpty { "(暂无运行日志)" }
-            formatStatusText(m, crash) to tail
+            Triple(formatStatusText(m, crash), tail, m.isPersonalModel)
         }
-        if (statusText != lastRenderedStatus) {
-            lastRenderedStatus = statusText
-            tvDiagnostics.text = statusText
-        }
-        if (logTail != lastRenderedLog) {
-            lastRenderedLog = logTail
-            tvLogPreview.text = logTail
-        }
+        tvPersonalModelStatus.text = if (triple.third) "当前模型: ✅ 私有微信微调 12.6M" else "当前模型: 内置通用 12.6M"
+        if (triple.first != lastRenderedStatus) { lastRenderedStatus = triple.first; tvDiagnostics.text = triple.first }
+        if (triple.second != lastRenderedLog) { lastRenderedLog = triple.second; tvLogPreview.text = triple.second }
     }
 
     private fun copyFullDiagnostics() {
@@ -150,8 +165,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private suspend fun buildReportOnIo(): String = withContext(Dispatchers.IO) {
         val m = engine.getMetrics()
-        val crash = TinyLog.readLastCrash(this@SettingsActivity)
-        TinyLog.buildFullReport(this@SettingsActivity, formatStatusText(m, crash))
+        TinyLog.buildFullReport(this@SettingsActivity, formatStatusText(m, TinyLog.readLastCrash(this@SettingsActivity)))
     }
 
     private fun formatStatusText(m: EngineMetrics, crash: String): String = buildString {
@@ -159,7 +173,8 @@ class SettingsActivity : AppCompatActivity() {
         appendLine("引擎初始化: ${if (engine.isInitialized) "完成 (${m.initElapsedMs} ms)" else "加载中..."}")
         appendLine("资产目录:   ${m.assetFiles.joinToString(", ").ifEmpty { "(空)" }}")
         appendLine("词库资产:   ${if (m.assetsLoaded) "✅ ${m.zhWordCount}词 / ${m.bigramCount}二元组 / ${m.enWordCount}英文" else "⚠️ 仅内置精简词库"}")
-        appendLine("12.6M ONNX: ${if (m.neuralReady) "✅ INT8 就绪" else "⚠️ 未就绪"}")
+        val modelTag = if (m.isPersonalModel) "✅ 私有微调 12.6M INT8" else "✅ 内置通用 12.6M INT8"
+        appendLine("12.6M ONNX: ${if (m.neuralReady) modelTag else "⚠️ 未就绪"}")
         appendLine("OpenCC繁简: ${when { m.openCcReady -> "✅ s2tw ${m.openCcCount}条"; m.lastError.contains("OpenCC") -> "⚠️ 加载失败"; else -> "按需加载（切繁体时载入）" }}")
         appendLine("个人词条数: ${m.userWordCount}")
         appendLine("首拍召回:   avg=${"%.2f".format(m.fastAvgMs)} ms | P95=${"%.2f".format(m.fastP95Ms)} ms")
@@ -171,16 +186,9 @@ class SettingsActivity : AppCompatActivity() {
         append("最近崩溃:   ${if (crash.isEmpty()) "无" else crash.lineSequence().take(4).joinToString(" | ")}")
     }
 
-    private fun bindSwitch(
-        viewId: Int,
-        prefs: android.content.SharedPreferences,
-        key: String,
-        defaultVal: Boolean
-    ) {
+    private fun bindSwitch(viewId: Int, prefs: android.content.SharedPreferences, key: String, defaultVal: Boolean) {
         val sw = findViewById<MaterialSwitch>(viewId)
         sw.isChecked = prefs.getBoolean(key, defaultVal)
-        sw.setOnCheckedChangeListener { _, checked ->
-            prefs.edit().putBoolean(key, checked).apply()
-        }
+        sw.setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean(key, checked).apply() }
     }
 }

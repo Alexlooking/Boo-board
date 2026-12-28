@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 TinyIME_local/
 TinyIME_v2/
+local_private_wechat/
 
 android/.gradle/
 android/build/
@@ -14,6 +15,7 @@ android/.idea/
 # Do not commit large binary model/lexicon assets into Git
 android/app/src/main/assets/tinyime/*.onnx
 android/app/src/main/assets/tinyime/*.tsv.gz
+android/app/src/main/assets/tinyime/*.gzbin
 android/app/src/main/assets/tinyime/*.json
 *.onnx
 *.pt

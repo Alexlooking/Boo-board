@@ -34,6 +34,10 @@ class OnnxNeuralScorer {
         private set
 
     @Volatile
+    var isPersonalModel: Boolean = false
+        private set
+
+    @Volatile
     var lastError: String = ""
         private set
 
@@ -45,10 +49,12 @@ class OnnxNeuralScorer {
         runCatching { session?.close() }
         session = null
         isReady = false
+        isPersonalModel = false
         lastError = ""
 
         var modelSizeBytes = 0L
         var elapsedMs = 0L
+        var usedPersonal = false
         val loaded = runCatching {
             elapsedMs = measureTimeMillis {
                 val vocabText = context.assets.open(vocabAsset).bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -61,15 +67,6 @@ class OnnxNeuralScorer {
                 bosId = tok2id["<bos>"] ?: 1
                 eosId = tok2id["<eos>"] ?: 2
 
-                val cachedModel = File(context.filesDir, "tinyime_fast12m_int8.onnx")
-                val assetSize = runCatching { context.assets.openFd(modelAsset).use { it.length } }.getOrDefault(-1L)
-                if (!cachedModel.exists() || (assetSize > 0L && cachedModel.length() != assetSize)) {
-                    context.assets.open(modelAsset).use { input ->
-                        cachedModel.outputStream().use { output -> input.copyTo(output) }
-                    }
-                }
-                modelSizeBytes = cachedModel.length()
-
                 val ortEnv = OrtEnvironment.getEnvironment()
                 val opts = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(2)
@@ -77,7 +74,31 @@ class OnnxNeuralScorer {
                     setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                 }
                 env = ortEnv
-                session = ortEnv.createSession(cachedModel.absolutePath, opts)
+
+                val personalFile = File(context.filesDir, "personal_12m_int8.onnx")
+                if (personalFile.exists() && personalFile.length() > 100_000L) {
+                    val pSess = runCatching { ortEnv.createSession(personalFile.absolutePath, opts) }
+                        .onFailure { err ->
+                            TinyLog.w("ONNX", "Invalid personal ONNX removed: ${err.message}")
+                            personalFile.delete()
+                        }.getOrNull()
+                    if (pSess != null) {
+                        session = pSess
+                        modelSizeBytes = personalFile.length()
+                        usedPersonal = true
+                    }
+                }
+                if (session == null) {
+                    val cachedModel = File(context.filesDir, "tinyime_fast12m_int8.onnx")
+                    val assetSize = runCatching { context.assets.openFd(modelAsset).use { it.length } }.getOrDefault(-1L)
+                    if (!cachedModel.exists() || (assetSize > 0L && cachedModel.length() != assetSize)) {
+                        context.assets.open(modelAsset).use { input ->
+                            cachedModel.outputStream().use { output -> input.copyTo(output) }
+                        }
+                    }
+                    modelSizeBytes = cachedModel.length()
+                    session = ortEnv.createSession(cachedModel.absolutePath, opts)
+                }
             }
             true
         }.onFailure { err ->
@@ -85,11 +106,18 @@ class OnnxNeuralScorer {
             TinyLog.e("ONNX", "Model init failed", err)
         }.getOrDefault(false)
 
+        isPersonalModel = loaded && usedPersonal
         isReady = loaded
         if (loaded) {
-            TinyLog.i("ONNX", "Loaded 12.6M (${"%.2f".format(modelSizeBytes / 1048576.0)}MB, vocab=$vocabSize) in ${elapsedMs}ms")
+            val tag = if (isPersonalModel) "personal 12.6M" else "base 12.6M"
+            TinyLog.i("ONNX", "Loaded $tag (${"%.2f".format(modelSizeBytes / 1048576.0)}MB, vocab=$vocabSize) in ${elapsedMs}ms")
         }
         loaded
+    }
+
+    fun clearPersonalModel(context: Context): Boolean {
+        File(context.filesDir, "personal_12m_int8.onnx").delete()
+        return loadFromAssets(context)
     }
 
     private fun encodeText(text: String, prefixContext: String): Pair<IntArray, Int> {

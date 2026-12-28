@@ -27,6 +27,7 @@ data class CandidateItem(
 data class EngineMetrics(
     val assetsLoaded: Boolean,
     val neuralReady: Boolean,
+    val isPersonalModel: Boolean,
     val openCcReady: Boolean,
     val assetFiles: List<String>,
     val zhWordCount: Int,
@@ -51,8 +52,8 @@ data class EngineMetrics(
 )
 
 /**
- * Coordinates single-flight initialization, fast statistical recall, single-threaded 12.6M ONNX
- * neural rescoring, cloud Pinyin fallback search, OpenCC s2tw conversion, and L1 user adaptation.
+ * Coordinates single-flight init, fuzzy statistical recall, 12.6M ONNX rescoring,
+ * cloud Pinyin search, OpenCC s2tw conversion, and L1 personal adaptation.
  */
 class ImeEngine(context: Context) {
     private val appContext = context.applicationContext
@@ -73,25 +74,11 @@ class ImeEngine(context: Context) {
     private val nnTimeoutCount = AtomicInteger(0)
     private val nnSkipCount = AtomicInteger(0)
 
-    @Volatile
-    var isInitialized: Boolean = false
-        private set
-
-    @Volatile
-    var initElapsedMs: Long = 0L
-        private set
-
-    @Volatile
-    var assetDirEntries: List<String> = emptyList()
-        private set
-
-    @Volatile
-    var lastError: String = ""
-        private set
-
-    @Volatile
-    var maxTouchMs: Double = 0.0
-        private set
+    @Volatile var isInitialized: Boolean = false; private set
+    @Volatile var initElapsedMs: Long = 0L; private set
+    @Volatile var assetDirEntries: List<String> = emptyList(); private set
+    @Volatile var lastError: String = ""; private set
+    @Volatile var maxTouchMs: Double = 0.0; private set
 
     suspend fun initAsync() = initMutex.withLock {
         if (isInitialized) return@withLock
@@ -101,21 +88,14 @@ class ImeEngine(context: Context) {
                 assetDirEntries = AssetStreamHelper.listTinyImeAssets(appContext)
                 TinyLog.i("Engine", "assets/tinyime entries=${assetDirEntries.joinToString(", ").ifEmpty { "(none)" }}")
                 runCatching {
-                    userDb.warmUpCache()
-                    decoder.loadFromAssets(appContext)
-                    scorer.loadFromAssets(appContext)
+                    userDb.warmUpCache(); decoder.loadFromAssets(appContext); scorer.loadFromAssets(appContext)
                 }.onFailure { err ->
                     lastError = "Init: ${err.javaClass.simpleName}: ${err.message}"
                     TinyLog.e("Engine", "Unexpected init failure", err)
                 }
             }
-            initElapsedMs = elapsed
-            isInitialized = true
-            TinyLog.i(
-                "Engine",
-                "Init done in ${elapsed}ms | lex=${decoder.assetsLoaded}(${decoder.zhWordCount}), " +
-                    "bg=${decoder.bigramCount}, en=${decoder.enWordCount}, onnx=${scorer.isReady} (opencc lazy)"
-            )
+            initElapsedMs = elapsed; isInitialized = true
+            TinyLog.i("Engine", "Init done in ${elapsed}ms | lex=${decoder.assetsLoaded}(${decoder.zhWordCount}), personal=${scorer.isPersonalModel}")
         }
     }
 
@@ -126,17 +106,22 @@ class ImeEngine(context: Context) {
         }
     }
 
-    fun decodeFast(raw: String, mode: InputLangMode, isSecure: Boolean): List<CandidateItem> {
+    fun decodeFast(
+        raw: String,
+        mode: InputLangMode,
+        isSecure: Boolean,
+        fuzzyEnabled: Boolean = true,
+        fuzzyLnFh: Boolean = false
+    ): List<CandidateItem> {
         val t0 = System.nanoTime()
         val rawCands = runCatching {
             when (mode) {
                 InputLangMode.EN -> decoder.decodeEnglish(raw, topK = 14)
                 InputLangMode.ZH_HANS, InputLangMode.ZH_HANT ->
-                    decoder.decodePinyin(raw, includeUserDict = !isSecure, beam = 16)
+                    decoder.decodePinyin(raw, includeUserDict = !isSecure, beam = 16, fuzzyEnabled = fuzzyEnabled, fuzzyLnFh = fuzzyLnFh)
             }
         }.onFailure { err ->
-            lastError = "Decode: ${err.javaClass.simpleName}: ${err.message}"
-            TinyLog.e("Engine", "decodeFast error", err)
+            lastError = "Decode: ${err.javaClass.simpleName}: ${err.message}"; TinyLog.e("Engine", "decodeFast error", err)
         }.getOrElse { listOf(ScoredCandidate(raw, -20f, raw.length)) }
 
         val out = rawCands.map { cand ->
@@ -148,53 +133,30 @@ class ImeEngine(context: Context) {
     }
 
     suspend fun rescoreAsync(
-        fastCands: List<CandidateItem>,
-        rawPinyin: String,
-        mode: InputLangMode,
-        prefixContext: String,
-        isSecure: Boolean,
-        enableNeural: Boolean,
-        timeoutMs: Long = 160L
+        fastCands: List<CandidateItem>, rawPinyin: String, mode: InputLangMode, prefixContext: String,
+        isSecure: Boolean, enableNeural: Boolean, timeoutMs: Long = 160L
     ): List<CandidateItem>? {
-        if (!enableNeural || isSecure || mode == InputLangMode.EN || !scorer.isReady) return null
-        if (rawPinyin.length < 4) return null
-
+        if (!enableNeural || isSecure || mode == InputLangMode.EN || !scorer.isReady || rawPinyin.length < 4) return null
         val pinned = fastCands.filter { it.isUserExact || it.isCloud }
         val fullNonPinned = fastCands.filter { !it.isUserExact && !it.isCloud && it.consumedLen == rawPinyin.length }
         val tailPartial = fastCands.filter { !it.isUserExact && !it.isCloud && it.consumedLen != rawPinyin.length }
         if (fullNonPinned.size <= 1) return null
 
-        val topSlice = fullNonPinned.take(4)
-        var skippedBusy = false
+        val topSlice = fullNonPinned.take(4); var skippedBusy = false
         val rerankedTop = withTimeoutOrNull(timeoutMs) {
             withContext(nnDispatcher) {
                 val t0 = System.nanoTime()
                 val nnScores = scorer.tryScoreCandidates(topSlice.map { it.canonical }, prefixContext)
-                if (nnScores == null) {
-                    skippedBusy = true
-                    return@withContext emptyList()
-                }
-                val dt = (System.nanoTime() - t0) / 1_000_000.0
-                recordWindow(nnLatencyWindow, dt)
-                topSlice.indices.map { i ->
-                    val fused = 0.18 * topSlice[i].statScore + 0.82 * nnScores[i]
-                    fused to topSlice[i]
-                }.sortedByDescending { it.first }.map { it.second }
+                if (nnScores == null) { skippedBusy = true; return@withContext emptyList() }
+                recordWindow(nnLatencyWindow, (System.nanoTime() - t0) / 1_000_000.0)
+                topSlice.indices.map { i -> (0.18 * topSlice[i].statScore + 0.82 * nnScores[i]) to topSlice[i] }
+                    .sortedByDescending { it.first }.map { it.second }
             }
         }
+        if (rerankedTop == null) { nnTimeoutCount.incrementAndGet(); return null }
+        if (skippedBusy || rerankedTop.isEmpty()) { nnSkipCount.incrementAndGet(); return null }
 
-        if (rerankedTop == null) {
-            nnTimeoutCount.incrementAndGet()
-            TinyLog.w("Engine", "NN rescore timeout >${timeoutMs}ms (len=${rawPinyin.length})")
-            return null
-        }
-        if (skippedBusy || rerankedTop.isEmpty()) {
-            nnSkipCount.incrementAndGet()
-            return null
-        }
-
-        val seen = HashSet<String>(fastCands.size * 2)
-        val merged = ArrayList<CandidateItem>(fastCands.size)
+        val seen = HashSet<String>(fastCands.size * 2); val merged = ArrayList<CandidateItem>(fastCands.size)
         for (item in pinned) if (seen.add(item.display)) merged.add(item)
         for (item in rerankedTop) if (seen.add(item.display)) merged.add(item)
         for (item in fullNonPinned) if (seen.add(item.display)) merged.add(item)
@@ -202,12 +164,7 @@ class ImeEngine(context: Context) {
         return merged
     }
 
-    suspend fun fetchCloudAsync(
-        rawPinyin: String,
-        mode: InputLangMode,
-        isSecure: Boolean,
-        enableCloud: Boolean
-    ): List<CandidateItem> {
+    suspend fun fetchCloudAsync(rawPinyin: String, mode: InputLangMode, isSecure: Boolean, enableCloud: Boolean): List<CandidateItem> {
         if (!enableCloud || isSecure || mode == InputLangMode.EN || rawPinyin.length < 2) return emptyList()
         val words = withContext(Dispatchers.IO) { cloudClient.query(rawPinyin) }
         return words.mapIndexed { idx, w ->
@@ -217,26 +174,17 @@ class ImeEngine(context: Context) {
     }
 
     fun recordCommit(pinyin: String, canonicalWord: String, isSecure: Boolean, boostWeight: Int = 1) {
-        if (!isSecure) {
-            userDb.recordCommit(pinyin, canonicalWord, boostWeight)
-            decoder.invalidateCache()
-        }
+        if (!isSecure) { userDb.recordCommit(pinyin, canonicalWord, boostWeight); decoder.invalidateCache() }
     }
 
     fun penalizeBackspace(pinyin: String, canonicalWord: String, isSecure: Boolean) {
-        if (!isSecure) {
-            userDb.penalizeBackspace(pinyin, canonicalWord)
-            decoder.invalidateCache()
-        }
+        if (!isSecure) { userDb.penalizeBackspace(pinyin, canonicalWord); decoder.invalidateCache() }
     }
 
-    fun recordTouchLatency(ms: Double) {
-        if (ms > maxTouchMs) maxTouchMs = ms
-    }
+    fun recordTouchLatency(ms: Double) { if (ms > maxTouchMs) maxTouchMs = ms }
 
     private fun recordWindow(win: ArrayList<Double>, ms: Double) = synchronized(win) {
-        if (win.size >= 60) win.removeAt(0)
-        win.add(ms)
+        if (win.size >= 60) win.removeAt(0); win.add(ms)
     }
 
     private fun statsOf(win: ArrayList<Double>): Pair<Double, Double> {
@@ -246,50 +194,25 @@ class ImeEngine(context: Context) {
     }
 
     fun getMetrics(): EngineMetrics {
-        val (fastAvg, fastP95) = statsOf(fastLatencyWindow)
-        val (nnAvg, nnP95) = statsOf(nnLatencyWindow)
-        val errors = listOf(lastError, decoder.loadError, openCc.loadError, scorer.lastError)
-            .filter { it.isNotBlank() }
+        val (fastAvg, fastP95) = statsOf(fastLatencyWindow); val (nnAvg, nnP95) = statsOf(nnLatencyWindow)
+        val errors = listOf(lastError, decoder.loadError, openCc.loadError, scorer.lastError).filter { it.isNotBlank() }
         return EngineMetrics(
-            assetsLoaded = decoder.assetsLoaded,
-            neuralReady = scorer.isReady,
-            openCcReady = openCc.isLoaded,
-            assetFiles = assetDirEntries,
-            zhWordCount = decoder.zhWordCount,
-            bigramCount = decoder.bigramCount,
-            enWordCount = decoder.enWordCount,
-            openCcCount = openCc.entryCount,
-            userWordCount = userDb.totalEntries,
-            initElapsedMs = initElapsedMs,
-            fastAvgMs = fastAvg,
-            fastP95Ms = fastP95,
-            nnAvgMs = nnAvg,
-            nnP95Ms = nnP95,
-            nnTimeoutCount = nnTimeoutCount.get(),
-            nnSkipCount = nnSkipCount.get(),
-            cloudHits = cloudClient.hitCount,
-            cloudFails = cloudClient.failCount,
-            lastCloudProvider = cloudClient.lastProvider,
-            lastCloudError = cloudClient.lastError,
-            maxTouchMs = maxTouchMs,
-            rssMb = readRssMb(),
-            lastError = errors.joinToString("\n").ifEmpty { "无" }
+            decoder.assetsLoaded, scorer.isReady, scorer.isPersonalModel, openCc.isLoaded, assetDirEntries,
+            decoder.zhWordCount, decoder.bigramCount, decoder.enWordCount, openCc.entryCount, userDb.totalEntries,
+            initElapsedMs, fastAvg, fastP95, nnAvg, nnP95, nnTimeoutCount.get(), nnSkipCount.get(),
+            cloudClient.hitCount, cloudClient.failCount, cloudClient.lastProvider, cloudClient.lastError,
+            maxTouchMs, readRssMb(), errors.joinToString("\n").ifEmpty { "无" }
         )
     }
 
     private fun readRssMb(): Double = runCatching {
         File("/proc/self/status").useLines { lines ->
-            lines.firstOrNull { it.startsWith("VmRSS:") }
-                ?.split(Regex("\\s+"))
-                ?.getOrNull(1)
-                ?.toDoubleOrNull()
-                ?.div(1024.0) ?: 0.0
+            lines.firstOrNull { it.startsWith("VmRSS:") }?.split(Regex("\\s+"))?.getOrNull(1)?.toDoubleOrNull()?.div(1024.0) ?: 0.0
         }
     }.getOrDefault(0.0)
 
     companion object {
-        @Volatile
-        private var instance: ImeEngine? = null
+        @Volatile private var instance: ImeEngine? = null
         fun getInstance(context: Context): ImeEngine =
             instance ?: synchronized(this) { instance ?: ImeEngine(context).also { instance = it } }
     }
