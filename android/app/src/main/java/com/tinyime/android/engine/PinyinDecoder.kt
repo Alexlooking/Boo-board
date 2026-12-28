@@ -8,10 +8,12 @@ import java.util.zip.GZIPInputStream
 data class ScoredCandidate(val text: String, val statScore: Float)
 
 /**
- * Fast offline Pinyin & English decoder (Viterbi beam search + Bigram + 26-key typo tolerance).
+ * Fast offline Pinyin & English decoder with Viterbi beam search, prefix completion,
+ * Bigram scoring, and 26-key neighbor typo fallback.
  */
 class PinyinDecoder(private val userDb: UserLexiconDb) {
     private val zhLexicon = HashMap<String, MutableList<Pair<String, Float>>>(32768)
+    private val prefixBuckets = HashMap<String, MutableList<Triple<String, String, Float>>>(1024)
     private val bigrams = HashMap<String, Float>(262144)
     private val enBuckets = HashMap<String, MutableList<Pair<String, Float>>>(1024)
     private val enExact = HashMap<String, Float>(65536)
@@ -28,6 +30,18 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
         assetsLoaded = okZh
     }
 
+    private fun indexPrefix(py: String, word: String, sc: Float) {
+        if (py.isEmpty()) return
+        val k1 = py.substring(0, 1)
+        val b1 = prefixBuckets.getOrPut(k1) { ArrayList(18) }
+        if (b1.size < 24 && b1.none { it.second == word }) b1.add(Triple(py, word, sc))
+        if (py.length >= 2) {
+            val k2 = py.substring(0, 2)
+            val b2 = prefixBuckets.getOrPut(k2) { ArrayList(18) }
+            if (b2.size < 36 && b2.none { it.second == word }) b2.add(Triple(py, word, sc))
+        }
+    }
+
     private fun loadZhLexicon(context: Context): Boolean = runCatching {
         context.assets.open("tinyime/lexicon_zh_clean.tsv.gz").use { raw ->
             GZIPInputStream(raw).use { gz ->
@@ -42,6 +56,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
                             val sc = line.substring(p2 + 1).toFloatOrNull() ?: -10f
                             val list = zhLexicon.getOrPut(py) { ArrayList(6) }
                             if (list.size < 14) list.add(w to sc)
+                            indexPrefix(py, w, sc)
                         }
                         line = reader.readLine()
                     }
@@ -57,13 +72,12 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
                 BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).use { reader ->
                     var count = 0
                     var line: String? = reader.readLine()
-                    while (line != null && count < 320_000) {
+                    while (line != null && count < 300_000) {
                         val p1 = line.indexOf('\t')
                         val p2 = if (p1 > 0) line.indexOf('\t', p1 + 1) else -1
                         if (p1 > 0 && p2 > p1) {
                             val key = line.substring(0, p1) + "\u0000" + line.substring(p1 + 1, p2)
-                            val sc = line.substring(p2 + 1).toFloatOrNull() ?: -3.0f
-                            bigrams[key] = sc
+                            bigrams[key] = line.substring(p2 + 1).toFloatOrNull() ?: -3.0f
                             count++
                         }
                         line = reader.readLine()
@@ -84,8 +98,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
                             val w = line.substring(0, tab)
                             val sc = line.substring(tab + 1).toFloatOrNull() ?: 1.0f
                             enExact[w] = sc
-                            val prefix = w.substring(0, 2)
-                            val list = enBuckets.getOrPut(prefix) { ArrayList() }
+                            val list = enBuckets.getOrPut(w.substring(0, 2)) { ArrayList() }
                             if (list.size < 250) list.add(w to sc)
                         }
                         line = reader.readLine()
@@ -100,7 +113,10 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
             "ni" to ("你" to -2.0f), "hao" to ("好" to -2.0f), "nihao" to ("你好" to -1.5f),
             "wo" to ("我" to -2.0f), "men" to ("们" to -2.5f), "women" to ("我们" to -1.8f),
             "zai" to ("在" to -2.2f), "ganma" to ("干嘛" to -2.2f), "nizaiganma" to ("你在干嘛" to -1.2f)
-        ).forEach { (py, item) -> zhLexicon.getOrPut(py) { ArrayList() }.add(item) }
+        ).forEach { (py, item) ->
+            zhLexicon.getOrPut(py) { ArrayList() }.add(item)
+            indexPrefix(py, item.first, item.second)
+        }
         listOf("hello" to 5.5f, "wechat" to 5.0f, "ok" to 5.8f, "thanks" to 5.1f, "tomorrow" to 4.9f)
             .forEach { (w, sc) ->
                 enExact[w] = sc
@@ -168,6 +184,8 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
 
         val finalList = prune(dp[n], beam).map { ScoredCandidate(it.text, it.score) }.toMutableList()
         if (finalList.isEmpty()) {
+            val prefixHits = completePartialTail(s, dp, beam)
+            if (prefixHits.isNotEmpty()) return prefixHits
             val typoHits = tryNeighborFix(s, includeUserDict)
             if (typoHits.isNotEmpty()) return typoHits
             finalList.add(ScoredCandidate(s, -20f))
@@ -178,6 +196,28 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
             }
         }
         return finalList
+    }
+
+    private fun completePartialTail(s: String, dp: Array<MutableList<DpNode>>, beam: Int): List<ScoredCandidate> {
+        val n = s.length
+        for (split in (n - 1) downTo maxOf(0, n - 5)) {
+            if (dp[split].isEmpty()) continue
+            val tail = s.substring(split)
+            val key = tail.substring(0, minOf(2, tail.length))
+            val bucket = prefixBuckets[key] ?: continue
+            val tailMatches = bucket.filter { it.first.startsWith(tail) }.take(8)
+            if (tailMatches.isEmpty()) continue
+
+            val prefixNodes = prune(dp[split], 4)
+            val combined = ArrayList<ScoredCandidate>(16)
+            for (pn in prefixNodes) {
+                for ((_, w, sc) in tailMatches) {
+                    combined.add(ScoredCandidate(pn.text + w, pn.score + sc - 1.0f))
+                }
+            }
+            return combined.distinctBy { it.text }.sortedByDescending { it.statScore }.take(beam)
+        }
+        return emptyList()
     }
 
     private fun tryNeighborFix(s: String, includeUserDict: Boolean): List<ScoredCandidate> {
@@ -194,11 +234,8 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
             val orig = chars[idx]
             for (alt in neighbors[orig].orEmpty()) {
                 chars[idx] = alt
-                val altStr = String(chars)
-                val hits = zhLexicon[altStr]
-                if (!hits.isNullOrEmpty()) {
-                    return hits.take(5).map { ScoredCandidate(it.first, it.second - 2.0f) }
-                }
+                val hits = zhLexicon[String(chars)]
+                if (!hits.isNullOrEmpty()) return hits.take(5).map { ScoredCandidate(it.first, it.second - 2.0f) }
             }
             chars[idx] = orig
         }

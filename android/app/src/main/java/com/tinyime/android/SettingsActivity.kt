@@ -81,7 +81,8 @@ class SettingsActivity : AppCompatActivity() {
             appendLine("OpenCC繁简: ${if (m.openCcReady) "✅ s2tw 就绪" else "⚠️ 未就绪"}")
             appendLine("个人词条数: ${m.userWordCount}")
             appendLine("平均延迟:   ${"%.2f".format(m.avgLatencyMs)} ms | P95: ${"%.2f".format(m.p95LatencyMs)} ms")
-            append("进程内存:   ${"%.1f".format(m.rssMb)} MB")
+            appendLine("进程内存:   ${"%.1f".format(m.rssMb)} MB")
+            append("异常日志:   ${m.lastError}")
         }
         tvDiagnostics.text = statusText
     }

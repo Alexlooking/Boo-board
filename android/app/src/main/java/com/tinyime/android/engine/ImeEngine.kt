@@ -17,7 +17,8 @@ data class EngineMetrics(
     val userWordCount: Int,
     val avgLatencyMs: Double,
     val p95LatencyMs: Double,
-    val rssMb: Double
+    val rssMb: Double,
+    val lastError: String
 )
 
 /**
@@ -36,22 +37,35 @@ class ImeEngine(context: Context) {
     var isInitialized: Boolean = false
         private set
 
+    @Volatile
+    var lastError: String = ""
+        private set
+
     suspend fun initAsync() = withContext(Dispatchers.IO) {
         if (isInitialized) return@withContext
-        userDb.warmUpCache()
-        decoder.loadFromAssets(appContext)
-        openCc.loadFromAssets(appContext)
-        scorer.loadFromAssets(appContext)
+        runCatching {
+            userDb.warmUpCache()
+            decoder.loadFromAssets(appContext)
+            openCc.loadFromAssets(appContext)
+            scorer.loadFromAssets(appContext)
+        }.onFailure { err ->
+            lastError = "Init: ${err.javaClass.simpleName}: ${err.message}"
+        }
         isInitialized = true
     }
 
     fun decodeFast(raw: String, mode: InputLangMode, isSecure: Boolean): List<CandidateItem> {
         val t0 = System.nanoTime()
-        val rawCands = when (mode) {
-            InputLangMode.EN -> decoder.decodeEnglish(raw, topK = 14)
-            InputLangMode.ZH_HANS, InputLangMode.ZH_HANT ->
-                decoder.decodePinyin(raw, includeUserDict = !isSecure, beam = 16)
-        }
+        val rawCands = runCatching {
+            when (mode) {
+                InputLangMode.EN -> decoder.decodeEnglish(raw, topK = 14)
+                InputLangMode.ZH_HANS, InputLangMode.ZH_HANT ->
+                    decoder.decodePinyin(raw, includeUserDict = !isSecure, beam = 16)
+            }
+        }.onFailure { err ->
+            lastError = "Decode: ${err.javaClass.simpleName}: ${err.message}"
+        }.getOrElse { listOf(ScoredCandidate(raw, -20f)) }
+
         val out = rawCands.map { cand ->
             val disp = if (mode == InputLangMode.ZH_HANT) openCc.convert(cand.text) else cand.text
             CandidateItem(display = disp, canonical = cand.text, statScore = cand.statScore)
@@ -94,11 +108,11 @@ class ImeEngine(context: Context) {
     }
 
     fun recordCommit(pinyin: String, canonicalWord: String, isSecure: Boolean) {
-        if (!isSecure) userDb.recordCommit(pinyin, canonicalWord)
+        if (!isSecure) runCatching { userDb.recordCommit(pinyin, canonicalWord) }
     }
 
     fun penalizeBackspace(pinyin: String, canonicalWord: String, isSecure: Boolean) {
-        if (!isSecure) userDb.penalizeBackspace(pinyin, canonicalWord)
+        if (!isSecure) runCatching { userDb.penalizeBackspace(pinyin, canonicalWord) }
     }
 
     private fun recordLatency(ms: Double) = synchronized(latencyWindow) {
@@ -110,6 +124,7 @@ class ImeEngine(context: Context) {
         val snap = synchronized(latencyWindow) { latencyWindow.sorted() }
         val avg = if (snap.isEmpty()) 0.0 else snap.average()
         val p95 = if (snap.isEmpty()) 0.0 else snap[minOf(snap.size - 1, (snap.size * 0.95).toInt())]
+        val errMsg = lastError.ifEmpty { scorer.lastError }.ifEmpty { "无" }
         return EngineMetrics(
             assetsLoaded = decoder.assetsLoaded,
             neuralReady = scorer.isReady,
@@ -117,7 +132,8 @@ class ImeEngine(context: Context) {
             userWordCount = userDb.totalEntries,
             avgLatencyMs = avg,
             p95LatencyMs = p95,
-            rssMb = readRssMb()
+            rssMb = readRssMb(),
+            lastError = errMsg
         )
     }
 

@@ -4,9 +4,9 @@
     android:layout_height="wrap_content"
     android:background="@color/ime_bg"
     android:orientation="vertical"
-    android:paddingBottom="4dp">
+    android:paddingBottom="10dp">
 
-    <!-- 拼音实时预览与模式状态条 -->
+    <!-- 拼音输入提示栏（紧凑居中贴合顶部） -->
     <TextView
         android:id="@+id/tvComposing"
         android:layout_width="match_parent"
@@ -14,63 +14,55 @@
         android:background="@color/ime_strip_bg"
         android:ellipsize="start"
         android:maxLines="1"
-        android:paddingHorizontal="12dp"
-        android:paddingTop="3dp"
+        android:paddingHorizontal="14dp"
+        android:paddingTop="4dp"
         android:paddingBottom="1dp"
-        android:textColor="@color/ime_accent_fg"
+        android:textColor="@color/ime_accent_bg"
         android:textSize="12sp"
         android:visibility="gone" />
 
-    <!-- Gboard 顶部双态栏：空闲工具栏 / 输入候选栏 -->
+    <!-- Gboard 扁平顶部工具栏 / 候选词栏（无生硬白框） -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="44dp"
         android:background="@color/ime_strip_bg">
 
-        <!-- 空闲态工具栏 -->
         <LinearLayout
             android:id="@+id/toolbarRow"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
+            android:paddingHorizontal="8dp">
+
+            <ImageView
+                android:id="@+id/btnSymShortcut"
+                android:layout_width="40dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_candidate_item"
+                android:padding="9dp"
+                android:src="@drawable/ic_tb_symbols" />
 
             <TextView
                 android:id="@+id/btnTradToggle"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:background="@drawable/bg_toolbar_pill"
+                android:layout_width="44dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_candidate_item"
                 android:gravity="center"
-                android:paddingHorizontal="12dp"
                 android:text="简"
-                android:textColor="@color/ime_text_primary"
-                android:textSize="13sp"
+                android:textColor="@color/ime_text_secondary"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/btnLangMode"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_toolbar_pill"
+                android:layout_width="52dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_candidate_item"
                 android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="中"
-                android:textColor="@color/ime_text_primary"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnSettings"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_toolbar_pill"
-                android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="设置"
-                android:textColor="@color/ime_text_primary"
-                android:textSize="13sp" />
+                android:text="中/En"
+                android:textColor="@color/ime_text_secondary"
+                android:textSize="14sp" />
 
             <TextView
                 android:id="@+id/tvModelBadge"
@@ -78,25 +70,29 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:ellipsize="end"
-                android:gravity="end"
+                android:gravity="center"
                 android:maxLines="1"
-                android:paddingHorizontal="8dp"
-                android:text="加载模型中..."
+                android:text="12.6M"
                 android:textColor="@color/ime_text_secondary"
                 android:textSize="11sp" />
 
-            <TextView
+            <ImageView
+                android:id="@+id/btnSettings"
+                android:layout_width="40dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_candidate_item"
+                android:padding="9dp"
+                android:src="@drawable/ic_tb_settings" />
+
+            <ImageView
                 android:id="@+id/btnHideKeyboard"
-                android:layout_width="34dp"
-                android:layout_height="30dp"
-                android:background="@drawable/bg_toolbar_pill"
-                android:gravity="center"
-                android:text="⌄"
-                android:textColor="@color/ime_text_primary"
-                android:textSize="16sp" />
+                android:layout_width="40dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_candidate_item"
+                android:padding="8dp"
+                android:src="@drawable/ic_tb_hide" />
         </LinearLayout>
 
-        <!-- 输入态横向候选栏 -->
         <LinearLayout
             android:id="@+id/candidateRow"
             android:layout_width="match_parent"
@@ -118,6 +114,7 @@
                 android:id="@+id/btnExpand"
                 android:layout_width="38dp"
                 android:layout_height="34dp"
+                android:background="@drawable/bg_candidate_item"
                 android:gravity="center"
                 android:text="▾"
                 android:textColor="@color/ime_text_secondary"
@@ -125,12 +122,7 @@
         </LinearLayout>
     </FrameLayout>
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/ime_divider" />
-
-    <!-- 展开多行候选词面板（覆盖键盘区高度） -->
+    <!-- 5行全键盘区（284dp 完美适配独立数字行 + 4行字母控制区） -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
@@ -138,12 +130,12 @@
         <com.tinyime.android.ui.GboardKeyboardView
             android:id="@+id/keyboardView"
             android:layout_width="match_parent"
-            android:layout_height="236dp" />
+            android:layout_height="284dp" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvExpandedCandidates"
             android:layout_width="match_parent"
-            android:layout_height="236dp"
+            android:layout_height="284dp"
             android:background="@color/ime_bg"
             android:padding="8dp"
             android:visibility="gone" />

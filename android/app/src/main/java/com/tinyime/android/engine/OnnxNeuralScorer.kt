@@ -25,6 +25,10 @@ class OnnxNeuralScorer {
     var isReady: Boolean = false
         private set
 
+    @Volatile
+    var lastError: String = ""
+        private set
+
     fun loadFromAssets(
         context: Context,
         modelAsset: String = "tinyime/tinyime_fast12m_int8.onnx",
@@ -59,6 +63,8 @@ class OnnxNeuralScorer {
             env = ortEnv
             session = ortEnv.createSession(cachedModel.absolutePath, opts)
             true
+        }.onFailure { err ->
+            lastError = "ONNX load: ${err.javaClass.simpleName}: ${err.message}"
         }.getOrDefault(false)
         isReady = loaded
         return loaded
@@ -91,46 +97,55 @@ class OnnxNeuralScorer {
         if (!isReady || ortEnv == null || ortSession == null || candidates.isEmpty()) {
             return DoubleArray(candidates.size) { 0.0 }
         }
-        val encoded = candidates.map { encodeText(it, prefixContext) }
-        val seqs = encoded.map { it.first }
-        val batch = seqs.size
-        val maxLen = seqs.maxOf { it.size }
-        if (maxLen < 2) return DoubleArray(batch) { 0.0 }
+        return runCatching {
+            val encoded = candidates.map { encodeText(it, prefixContext) }
+            val seqs = encoded.map { it.first }
+            val batch = seqs.size
+            val maxLen = seqs.maxOf { it.size }
+            if (maxLen < 2) return@runCatching DoubleArray(batch) { 0.0 }
 
-        val flat = LongArray(batch * maxLen)
-        for (b in 0 until batch) {
-            val s = seqs[b]
-            for (t in s.indices) flat[b * maxLen + t] = s[t].toLong()
-        }
+            val flat = LongArray(batch * maxLen)
+            for (b in 0 until batch) {
+                val s = seqs[b]
+                for (t in s.indices) flat[b * maxLen + t] = s[t].toLong()
+            }
 
-        val scores = DoubleArray(batch)
-        OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(flat), longArrayOf(batch.toLong(), maxLen.toLong())).use { tensor ->
-            ortSession.run(mapOf("input_ids" to tensor)).use { result ->
-                val outTensor = result.get(0) as OnnxTensor
-                val buf = outTensor.floatBuffer
-                for (b in 0 until batch) {
-                    val seq = seqs[b]
-                    val startT = encoded[b].second
-                    var sumLogProb = 0.0
-                    for (t in startT until (seq.size - 1)) {
-                        val base = (b * maxLen + t) * vocabSize
-                        var maxVal = Float.NEGATIVE_INFINITY
-                        for (v in 0 until vocabSize) {
-                            val x = buf.get(base + v)
-                            if (x > maxVal) maxVal = x
-                        }
-                        var sumExp = 0.0
-                        for (v in 0 until vocabSize) {
-                            sumExp += exp((buf.get(base + v) - maxVal).toDouble())
-                        }
-                        val target = seq[t + 1]
-                        sumLogProb += (buf.get(base + target) - maxVal).toDouble() - ln(sumExp)
+            val scores = DoubleArray(batch)
+            OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(flat), longArrayOf(batch.toLong(), maxLen.toLong())).use { tensor ->
+                ortSession.run(mapOf("input_ids" to tensor)).use { result ->
+                    val outTensor = result.get(0) as OnnxTensor
+                    val shape = outTensor.info.shape
+                    if (shape.size != 3 || shape[2].toInt() != vocabSize) {
+                        lastError = "Unexpected output shape: ${shape.contentToString()}"
+                        return@runCatching DoubleArray(batch) { 0.0 }
                     }
-                    scores[b] = sumLogProb
+                    val buf = outTensor.floatBuffer
+                    for (b in 0 until batch) {
+                        val seq = seqs[b]
+                        val startT = encoded[b].second
+                        var sumLogProb = 0.0
+                        for (t in startT until (seq.size - 1)) {
+                            val base = (b * maxLen + t) * vocabSize
+                            var maxVal = Float.NEGATIVE_INFINITY
+                            for (v in 0 until vocabSize) {
+                                val x = buf.get(base + v)
+                                if (x > maxVal) maxVal = x
+                            }
+                            var sumExp = 0.0
+                            for (v in 0 until vocabSize) {
+                                sumExp += exp((buf.get(base + v) - maxVal).toDouble())
+                            }
+                            val target = seq[t + 1]
+                            sumLogProb += (buf.get(base + target) - maxVal).toDouble() - ln(sumExp)
+                        }
+                        scores[b] = sumLogProb
+                    }
                 }
             }
-        }
-        return scores
+            scores
+        }.onFailure { err ->
+            lastError = "ONNX run: ${err.javaClass.simpleName}: ${err.message}"
+        }.getOrElse { DoubleArray(candidates.size) { 0.0 } }
     }
 
     fun close() {

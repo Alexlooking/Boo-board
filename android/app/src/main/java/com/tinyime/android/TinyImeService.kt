@@ -3,7 +3,9 @@ package com.tinyime.android
 import android.content.Intent
 import android.content.SharedPreferences
 import android.inputmethodservice.InputMethodService
+import android.view.ContextThemeWrapper
 import android.view.KeyEvent
+import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.TextView
@@ -16,6 +18,7 @@ import com.tinyime.android.engine.InputLangMode
 import com.tinyime.android.ui.CandidateAdapter
 import com.tinyime.android.ui.GboardKeyboardView
 import com.tinyime.android.ui.KeyAction
+import com.tinyime.android.ui.KeyIcon
 import com.tinyime.android.ui.KeyboardLayouts
 import com.tinyime.android.ui.KeyboardPage
 import kotlinx.coroutines.CoroutineScope
@@ -27,7 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Main InputMethodService connecting Gboard-style UI, WeChat EditorInfo handling,
+ * Main InputMethodService connecting Gboard-style 5-row UI, WeChat EditorInfo handling,
  * password-field security gates, and asynchronous 12.6M ONNX neural rescoring.
  */
 class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
@@ -57,7 +60,7 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
     private var shifted = false
     private var isSecureInput = false
     private var isExpanded = false
-    private var enterLabel = "发送"
+    private var enterIcon = KeyIcon.ENTER
     private var rescoreJob: Job? = null
     private var lastCommitPinyin = ""
     private var lastCommitCanonical = ""
@@ -75,7 +78,8 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
     }
 
     override fun onCreateInputView(): View {
-        val root = layoutInflater.inflate(R.layout.ime_root, null)
+        val themedCtx = ContextThemeWrapper(this, R.style.Theme_TinyIME)
+        val root = LayoutInflater.from(themedCtx).inflate(R.layout.ime_root, null)
         keyboardView = root.findViewById(R.id.keyboardView)
         tvComposing = root.findViewById(R.id.tvComposing)
         toolbarRow = root.findViewById(R.id.toolbarRow)
@@ -89,14 +93,18 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         stripAdapter = CandidateAdapter { commitCandidate(it) }
         expandedAdapter = CandidateAdapter { commitCandidate(it) }
         root.findViewById<RecyclerView>(R.id.rvCandidates).apply {
-            layoutManager = LinearLayoutManager(this@TinyImeService, RecyclerView.HORIZONTAL, false)
+            layoutManager = LinearLayoutManager(themedCtx, RecyclerView.HORIZONTAL, false)
             adapter = stripAdapter
         }
         rvExpanded?.apply {
-            layoutManager = GridLayoutManager(this@TinyImeService, 4)
+            layoutManager = GridLayoutManager(themedCtx, 4)
             adapter = expandedAdapter
         }
         keyboardView?.listener = this
+        root.findViewById<View>(R.id.btnSymShortcut).setOnClickListener {
+            page = if (page == KeyboardPage.SYMBOLS) KeyboardPage.ALPHA else KeyboardPage.SYMBOLS
+            refreshKeyboardUi()
+        }
         root.findViewById<View>(R.id.btnTradToggle).setOnClickListener { toggleTraditional() }
         root.findViewById<View>(R.id.btnLangMode).setOnClickListener { toggleZhEn() }
         root.findViewById<View>(R.id.btnSettings).setOnClickListener {
@@ -115,7 +123,7 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         isExpanded = false; rvExpanded?.visibility = View.GONE
         page = KeyboardPage.ALPHA; shifted = false
         isSecureInput = InputHostHelper.detectSecureInput(info)
-        enterLabel = InputHostHelper.resolveEnterLabel(info)
+        enterIcon = InputHostHelper.resolveEnterIcon(info)
         applyUserPrefs(); refreshKeyboardUi(); updateCandidateUi(); updateModelBadge()
     }
 
@@ -163,14 +171,18 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
     private fun updateDecoding() {
         rescoreJob?.cancel()
         val raw = composing.toString()
-        if (raw.isEmpty()) { currentCandidates = emptyList(); updateCandidateUi(); return }
+        if (raw.isEmpty()) {
+            currentInputConnection?.setComposingText("", 1)
+            currentCandidates = emptyList(); updateCandidateUi(); return
+        }
+        currentInputConnection?.setComposingText(raw, 1)
         val fast = engine.decodeFast(raw, langMode, isSecureInput)
         currentCandidates = fast
         updateCandidateUi()
 
         val enableNeural = prefs.getBoolean("neural_rerank", true)
         if (enableNeural && !isSecureInput && langMode != InputLangMode.EN && raw.length >= 4 && fast.size > 1) {
-            val ctx = currentInputConnection?.getTextBeforeCursor(24, 0)?.toString().orEmpty()
+            val ctx = runCatching { currentInputConnection?.getTextBeforeCursor(24, 0)?.toString().orEmpty() }.getOrDefault("")
             rescoreJob = serviceScope.launch {
                 delay(28L)
                 val reranked = engine.rescoreAsync(fast, raw, langMode, ctx, isSecureInput, enableNeural)
@@ -253,11 +265,11 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         btnLangMode?.text = if (isZh) "中/En" else "En/中"
         val rows = when (page) {
             KeyboardPage.ALPHA -> KeyboardLayouts.buildAlphaRows(
-                shifted, if (isZh) "En" else "中", InputHostHelper.spaceLabelFor(langMode),
-                enterLabel, if (isZh) "，" else ",", if (isZh) "。" else "."
+                shifted, InputHostHelper.spaceLabelFor(langMode), enterIcon,
+                if (isZh) "，" else ",", if (isZh) "。" else "."
             )
-            KeyboardPage.SYMBOLS -> KeyboardLayouts.buildSymbolRows(isZh, enterLabel)
-            KeyboardPage.NUMPAD -> KeyboardLayouts.buildNumpadRows(enterLabel)
+            KeyboardPage.SYMBOLS -> KeyboardLayouts.buildSymbolRows(isZh, enterIcon)
+            KeyboardPage.NUMPAD -> KeyboardLayouts.buildNumpadRows(enterIcon)
         }
         keyboardView?.setLayout(rows)
     }
@@ -267,9 +279,9 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         tvModelBadge?.text = when {
             isSecureInput -> "🔒 无痕"
             !engine.isInitialized -> "加载中..."
-            m.neuralReady -> "12.6M 就绪"
-            m.assetsLoaded -> "仅统计词库"
-            else -> "精简内置词库"
+            m.neuralReady -> "12.6M"
+            m.assetsLoaded -> "仅词库"
+            else -> "精简"
         }
     }
 
