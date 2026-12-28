@@ -262,10 +262,11 @@ class KeyboardPanelController(
             imeCard.layoutParams = FrameLayout.LayoutParams(fw, cardH, Gravity.TOP or Gravity.START).apply { leftMargin = floatX; topMargin = floatY }
             oneHandedGutter.visibility = View.GONE; floatingDragBar.visibility = View.VISIBLE
         } else {
-            imeRoot.setBackgroundResource(R.color.ime_bg)
+            val bgColor = ContextCompat.getColor(context, R.color.ime_bg)
+            imeRoot.setBackgroundColor(bgColor)
             rootLp.height = cardH
             imeRoot.layoutParams = rootLp
-            imeCard.setBackgroundResource(R.color.ime_bg)
+            imeCard.setBackgroundColor(bgColor)
             imeCard.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cardH, Gravity.BOTTOM)
             floatingDragBar.visibility = View.GONE
             applyOneHandedGutter(sw)

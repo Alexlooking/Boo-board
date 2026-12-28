@@ -88,16 +88,18 @@ class ClipboardStore(context: Context) {
         }
     }
 
-    private fun loadFromDisk() = synchronized(lock) {
-        if (!file.exists()) return
-        runCatching {
-            val arr = JSONArray(file.readText(Charsets.UTF_8))
-            items.clear()
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                val id = obj.optLong("id", nextId)
-                if (id >= nextId) nextId = id + 1
-                items.add(ClipEntry(id, obj.getString("text"), obj.optBoolean("pinned", false), obj.optLong("ts", 0L)))
+    private fun loadFromDisk() {
+        synchronized(lock) {
+            if (!file.exists()) return
+            runCatching {
+                val arr = JSONArray(file.readText(Charsets.UTF_8))
+                items.clear()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optLong("id", nextId)
+                    if (id >= nextId) nextId = id + 1
+                    items.add(ClipEntry(id, obj.getString("text"), obj.optBoolean("pinned", false), obj.optLong("ts", 0L)))
+                }
             }
         }
     }
