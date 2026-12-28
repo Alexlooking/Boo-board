@@ -42,6 +42,12 @@ class SettingsActivity : AppCompatActivity() {
         if (uri != null) importSelectedPack(uri)
     }
 
+    private val exportDictLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/tab-separated-values")
+    ) { uri: Uri? ->
+        if (uri != null) exportUserDict(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TinyLog.init(this)
@@ -88,6 +94,9 @@ class SettingsActivity : AppCompatActivity() {
             refreshDiagnosticsOnce()
         }
         findViewById<Button>(R.id.btnImportPersonalPack).setOnClickListener { openPackLauncher.launch(arrayOf("*/*")) }
+        findViewById<Button>(R.id.btnExportUserDict).setOnClickListener {
+            exportDictLauncher.launch("booboard_user_dict_backup.tsv")
+        }
         findViewById<Button>(R.id.btnResetPersonalModel).setOnClickListener {
             lifecycleScope.launch {
                 withContext(Dispatchers.IO) { engine.scorer.clearPersonalModel(this@SettingsActivity) }
@@ -114,6 +123,15 @@ class SettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) { PersonalPackImporter.importFromUri(this@SettingsActivity, engine, uri) }
             Toast.makeText(this@SettingsActivity, res.summary, Toast.LENGTH_LONG).show()
+            refreshDiagnosticsOnce()
+        }
+    }
+
+    private fun exportUserDict(uri: Uri) {
+        Toast.makeText(this, "正在导出个人词库备份...", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val msg = withContext(Dispatchers.IO) { PersonalPackImporter.exportUserDictToUri(this@SettingsActivity, engine, uri) }
+            Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
             refreshDiagnosticsOnce()
         }
     }

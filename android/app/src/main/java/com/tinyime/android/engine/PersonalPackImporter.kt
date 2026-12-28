@@ -92,9 +92,31 @@ object PersonalPackImporter {
         }
     }
 
+    fun exportUserDictToUri(context: Context, engine: ImeEngine, uri: Uri): String {
+        return try {
+            val entries = engine.userDb.exportAllEntries()
+                .filter { it.word.length in 2..12 && it.pinyin.length in 2..32 }
+            if (entries.isEmpty()) return "当前本地个人词库为空，无需导出"
+            val out = context.contentResolver.openOutputStream(uri)
+                ?: return "无法写入所选导出位置"
+            out.bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.write("# Boo-board personal lexicon backup\n")
+                for (e in entries) {
+                    writer.write("${e.pinyin}\t${e.word}\t${e.freq.coerceIn(1, 8)}\n")
+                }
+            }
+            val msg = "已导出 ${entries.size} 条个人词库备份"
+            TinyLog.i("Importer", msg)
+            msg
+        } catch (t: Throwable) {
+            TinyLog.e("Importer", "Personal lexicon export failed", t)
+            "导出失败: ${t.javaClass.simpleName}: ${t.message}"
+        }
+    }
+
     private fun parseTsvLines(reader: BufferedReader, dst: MutableList<Triple<String, String, Int>>) {
         var line: String? = reader.readLine()
-        while (line != null && dst.size < 8000) {
+        while (line != null && dst.size < 12000) {
             val trimmed = line.trim()
             if (trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
                 val parts = trimmed.split('\t')

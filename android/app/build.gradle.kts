@@ -11,15 +11,37 @@ android {
         applicationId = "com.booboard.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.5.2-booboard"
+        versionCode = 10
+        versionName = "0.5.3-booboard"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
+    val signFile = file("booboard-signing.p12")
+    val signPass = System.getenv("BOOBOARD_KEYSTORE_PASSWORD").orEmpty()
+    val signAlias = System.getenv("BOOBOARD_KEY_ALIAS")?.ifBlank { "booboard" } ?: "booboard"
+    val hasFixedSign = signFile.exists() && signPass.isNotBlank()
+
+    signingConfigs {
+        if (hasFixedSign) {
+            create("booboardFixed") {
+                storeFile = signFile
+                storeType = "PKCS12"
+                storePassword = signPass
+                keyAlias = signAlias
+                keyPassword = signPass
+            }
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            if (hasFixedSign) {
+                signingConfig = signingConfigs.getByName("booboardFixed")
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

@@ -68,25 +68,48 @@ jobs:
           done
           ls -lh "$ASSETS_DIR"
 
+      - name: Prepare fixed signing keystore (if configured)
+        env:
+          BOOBOARD_KEYSTORE_B64: ${{ secrets.BOOBOARD_KEYSTORE_B64 }}
+          BOOBOARD_KEYSTORE_PASSWORD: ${{ secrets.BOOBOARD_KEYSTORE_PASSWORD }}
+          BOOBOARD_KEY_ALIAS: ${{ vars.BOOBOARD_KEY_ALIAS }}
+        run: |
+          if [ -n "$BOOBOARD_KEYSTORE_B64" ] && [ -n "$BOOBOARD_KEYSTORE_PASSWORD" ]; then
+            printf '%s' "$BOOBOARD_KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d > android/app/booboard-signing.p12
+            keytool -list -v -keystore android/app/booboard-signing.p12 -storetype PKCS12 -storepass "$BOOBOARD_KEYSTORE_PASSWORD" | grep -E "Alias name:|SHA256:"
+            echo "Fixed PKCS12 signing keystore verified."
+          elif [ -n "$BOOBOARD_KEYSTORE_B64" ] || [ -n "$BOOBOARD_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Both BOOBOARD_KEYSTORE_B64 and BOOBOARD_KEYSTORE_PASSWORD must be set together."
+            exit 1
+          else
+            echo "::warning::Fixed signing secrets not configured; falling back to ephemeral debug keystore."
+          fi
+
       - name: Build Debug APK
-        run: gradle -p android assembleDebug --no-daemon
+        env:
+          BOOBOARD_KEYSTORE_PASSWORD: ${{ secrets.BOOBOARD_KEYSTORE_PASSWORD }}
+          BOOBOARD_KEY_ALIAS: ${{ vars.BOOBOARD_KEY_ALIAS }}
+        run: |
+          trap 'rm -f android/app/booboard-signing.p12' EXIT
+          gradle -p android assembleDebug --no-daemon
 
       - name: Verify APK bundled assets & stamp filename
         run: |
           APK_RAW="android/app/build/outputs/apk/debug/app-debug.apk"
           test -f "$APK_RAW"
+          keytool -printcert -jarfile "$APK_RAW" | grep -E "Owner:|SHA256:" || true
           unzip -l "$APK_RAW" | grep "assets/tinyime/"
           for req in tinyime_fast12m_int8.onnx vocab_8192.json lexicon_zh_clean.tsv.gzbin bigram_zh.tsv.gzbin lexicon_en.tsv.gzbin opencc_s2tw.tsv.gzbin; do
             unzip -l "$APK_RAW" | grep -q "assets/tinyime/$req" || { echo "::error::APK missing assets/tinyime/$req"; exit 1; }
           done
           SHORT_SHA=$(git rev-parse --short=7 HEAD)
-          OUT_NAME="Boo-board-v0.5.2-${SHORT_SHA}.apk"
+          OUT_NAME="Boo-board-v0.5.3-${SHORT_SHA}.apk"
           cp "$APK_RAW" "android/app/build/outputs/apk/debug/${OUT_NAME}"
           echo "APK_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Boo-board-v0.5.2-${{ github.run_number }}
+          name: Boo-board-v0.5.3-${{ github.run_number }}
           path: android/app/build/outputs/apk/debug/${{ env.APK_NAME }}
           retention-days: 30

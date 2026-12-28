@@ -22,3 +22,7 @@ android/app/src/main/assets/tinyime/*.json
 *.bin
 *.zip
 *.tsv.gz
+local_signing/
+*.p12
+*.jks
+*.keystore

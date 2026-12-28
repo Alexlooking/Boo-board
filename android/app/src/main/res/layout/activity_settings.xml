@@ -189,6 +189,14 @@
                 android:text="导入私有微调模型 / 个人词库包 (.zip / .tsv)" />
 
             <Button
+                android:id="@+id/btnExportUserDict"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="导出本地个人词库备份 (.tsv)" />
+
+            <Button
                 android:id="@+id/btnResetPersonalModel"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="match_parent"

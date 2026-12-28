@@ -107,9 +107,9 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
 
     fun batchImport(entries: List<Triple<String, String, Int>>): Int {
         val now = System.currentTimeMillis()
-        val accepted = ArrayList<UserWordEntry>(minOf(entries.size, 8000))
+        val accepted = ArrayList<UserWordEntry>(minOf(entries.size, 12000))
         for ((rawPy, rawW, rawFreq) in entries) {
-            if (accepted.size >= 8000) break
+            if (accepted.size >= 12000) break
             val py = rawPy.lowercase().filter { it in 'a'..'z' }
             val w = rawW.trim()
             if (py.length !in 2..32 || w.length !in 2..12) continue
@@ -164,6 +164,19 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
                 }
             }
         }
+    }
+
+    fun exportAllEntries(): List<UserWordEntry> {
+        val out = ArrayList<UserWordEntry>(totalEntries.coerceAtLeast(16))
+        readableDatabase.rawQuery(
+            "SELECT pinyin, word, freq, last_ts FROM user_words ORDER BY freq DESC, last_ts DESC",
+            null
+        ).use { cur ->
+            while (cur.moveToNext()) {
+                out.add(UserWordEntry(cur.getString(0), cur.getString(1), cur.getInt(2), cur.getLong(3)))
+            }
+        }
+        return out
     }
 
     fun clearAll() {
