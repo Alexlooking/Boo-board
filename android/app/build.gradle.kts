@@ -11,8 +11,8 @@ android {
         applicationId = "com.tinyime.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.2.0-v2"
+        versionCode = 3
+        versionName = "0.3.0-fix"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -39,7 +39,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("onnx", "gz")
+        noCompress += listOf("onnx", "gz", "gzbin")
     }
 
     packaging {

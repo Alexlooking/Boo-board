@@ -36,38 +36,57 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Download and inject V2 offline assets
+      - name: Download and inject V2 offline assets (.gz -> .gzbin)
         env:
           INPUT_URL: ${{ github.event.inputs.assets_url }}
           VAR_URL: ${{ vars.TINYIME_ASSETS_URL }}
           GH_TOKEN: ${{ github.token }}
         run: |
           ASSETS_DIR="android/app/src/main/assets/tinyime"
+          rm -rf "$ASSETS_DIR"
           mkdir -p "$ASSETS_DIR"
           TARGET_URL="${INPUT_URL:-$VAR_URL}"
           if [ -n "$TARGET_URL" ]; then
             echo "Downloading assets from custom URL..."
             curl -fL --retry 3 "$TARGET_URL" -o /tmp/tinyime_assets.zip
-          elif gh release download --repo "${{ github.repository }}" --pattern 'tinyime_assets_v2.zip' --output /tmp/tinyime_assets.zip 2>/dev/null; then
-            echo "Downloaded tinyime_assets_v2.zip from latest GitHub Release."
+          else
+            echo "Downloading tinyime_assets_v2.zip from GitHub Release..."
+            gh release download --repo "${{ github.repository }}" --pattern 'tinyime_assets_v2.zip' --output /tmp/tinyime_assets.zip
           fi
 
-          if [ -f /tmp/tinyime_assets.zip ]; then
-            unzip -o /tmp/tinyime_assets.zip -d "$ASSETS_DIR"
-            rm -f /tmp/tinyime_assets.zip
-            test -f "$ASSETS_DIR/tinyime_fast12m_int8.onnx"
-            test -f "$ASSETS_DIR/lexicon_zh_clean.tsv.gz"
-            ls -lh "$ASSETS_DIR"
-          else
-            echo "::warning::No release asset tinyime_assets_v2.zip found yet; building skeleton APK without offline model weights."
-          fi
+          test -f /tmp/tinyime_assets.zip
+          unzip -o /tmp/tinyime_assets.zip -d "$ASSETS_DIR"
+          rm -f /tmp/tinyime_assets.zip
+
+          # Rename .gz -> .gzbin so AAPT2 never strips or alters compressed extension assets
+          for f in "$ASSETS_DIR"/*.gz; do
+            [ -f "$f" ] && mv "$f" "${f}bin"
+          done
+
+          for req in tinyime_fast12m_int8.onnx vocab_8192.json lexicon_zh_clean.tsv.gzbin bigram_zh.tsv.gzbin lexicon_en.tsv.gzbin opencc_s2tw.tsv.gzbin; do
+            test -s "$ASSETS_DIR/$req" || { echo "::error::Missing or empty asset $req"; exit 1; }
+          done
+          ls -lh "$ASSETS_DIR"
 
       - name: Build Debug APK
         run: gradle -p android assembleDebug --no-daemon
 
+      - name: Verify APK bundled assets & stamp filename
+        run: |
+          APK_RAW="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK_RAW"
+          unzip -l "$APK_RAW" | grep "assets/tinyime/"
+          for req in tinyime_fast12m_int8.onnx vocab_8192.json lexicon_zh_clean.tsv.gzbin bigram_zh.tsv.gzbin lexicon_en.tsv.gzbin opencc_s2tw.tsv.gzbin; do
+            unzip -l "$APK_RAW" | grep -q "assets/tinyime/$req" || { echo "::error::APK missing assets/tinyime/$req"; exit 1; }
+          done
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          OUT_NAME="TinyIME-v0.3.0-${SHORT_SHA}.apk"
+          cp "$APK_RAW" "android/app/build/outputs/apk/debug/${OUT_NAME}"
+          echo "APK_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TinyIME-v2-android-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: TinyIME-v0.3.0-${{ github.run_number }}
+          path: android/app/build/outputs/apk/debug/${{ env.APK_NAME }}
           retention-days: 30

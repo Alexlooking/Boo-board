@@ -4,22 +4,30 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
+import com.tinyime.android.TinyLog
 import org.json.JSONObject
 import java.io.File
 import java.nio.LongBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.system.measureTimeMillis
 
 /**
- * On-device ONNX Runtime scorer for the 12.6M INT8 quantized TinyIME language model.
+ * Single-flight ONNX Runtime scorer for the 12.6M INT8 quantized TinyIME language model.
  */
 class OnnxNeuralScorer {
+    private val loadLock = Any()
+    private val runLock = Any()
+    private val busy = AtomicBoolean(false)
+
     private var env: OrtEnvironment? = null
     private var session: OrtSession? = null
     private val tok2id = HashMap<String, Int>(8192)
     private var bosId = 1
     private var eosId = 2
     private var vocabSize = 8192
+    private var rowBuf = FloatArray(8192)
 
     @Volatile
     var isReady: Boolean = false
@@ -33,47 +41,61 @@ class OnnxNeuralScorer {
         context: Context,
         modelAsset: String = "tinyime/tinyime_fast12m_int8.onnx",
         vocabAsset: String = "tinyime/vocab_8192.json"
-    ): Boolean {
+    ): Boolean = synchronized(loadLock) {
+        runCatching { session?.close() }
+        session = null
+        isReady = false
+        lastError = ""
+
+        var modelSizeBytes = 0L
+        var elapsedMs = 0L
         val loaded = runCatching {
-            val vocabText = context.assets.open(vocabAsset).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val json = JSONObject(vocabText)
-            val arr = json.getJSONArray("tokens")
-            tok2id.clear()
-            for (i in 0 until arr.length()) {
-                tok2id[arr.getString(i)] = i
-            }
-            vocabSize = json.optInt("vocab_size", arr.length())
-            bosId = tok2id["<bos>"] ?: 1
-            eosId = tok2id["<eos>"] ?: 2
+            elapsedMs = measureTimeMillis {
+                val vocabText = context.assets.open(vocabAsset).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val json = JSONObject(vocabText)
+                val arr = json.getJSONArray("tokens")
+                tok2id.clear()
+                for (i in 0 until arr.length()) tok2id[arr.getString(i)] = i
+                vocabSize = json.optInt("vocab_size", arr.length())
+                if (rowBuf.size != vocabSize) rowBuf = FloatArray(vocabSize)
+                bosId = tok2id["<bos>"] ?: 1
+                eosId = tok2id["<eos>"] ?: 2
 
-            val cachedModel = File(context.filesDir, "tinyime_fast12m_int8.onnx")
-            val assetSize = context.assets.openFd(modelAsset).use { it.length }
-            if (!cachedModel.exists() || cachedModel.length() != assetSize) {
-                context.assets.open(modelAsset).use { input ->
-                    cachedModel.outputStream().use { output -> input.copyTo(output) }
+                val cachedModel = File(context.filesDir, "tinyime_fast12m_int8.onnx")
+                val assetSize = runCatching { context.assets.openFd(modelAsset).use { it.length } }.getOrDefault(-1L)
+                if (!cachedModel.exists() || (assetSize > 0L && cachedModel.length() != assetSize)) {
+                    context.assets.open(modelAsset).use { input ->
+                        cachedModel.outputStream().use { output -> input.copyTo(output) }
+                    }
                 }
-            }
+                modelSizeBytes = cachedModel.length()
 
-            val ortEnv = OrtEnvironment.getEnvironment()
-            val opts = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(2)
-                setInterOpNumThreads(1)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                val ortEnv = OrtEnvironment.getEnvironment()
+                val opts = OrtSession.SessionOptions().apply {
+                    setIntraOpNumThreads(2)
+                    setInterOpNumThreads(1)
+                    setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                }
+                env = ortEnv
+                session = ortEnv.createSession(cachedModel.absolutePath, opts)
             }
-            env = ortEnv
-            session = ortEnv.createSession(cachedModel.absolutePath, opts)
             true
         }.onFailure { err ->
             lastError = "ONNX load: ${err.javaClass.simpleName}: ${err.message}"
+            TinyLog.e("ONNX", "Model init failed", err)
         }.getOrDefault(false)
+
         isReady = loaded
-        return loaded
+        if (loaded) {
+            TinyLog.i("ONNX", "Loaded 12.6M (${"%.2f".format(modelSizeBytes / 1048576.0)}MB, vocab=$vocabSize) in ${elapsedMs}ms")
+        }
+        loaded
     }
 
     private fun encodeText(text: String, prefixContext: String): Pair<IntArray, Int> {
-        val ids = ArrayList<Int>(text.length + prefixContext.length + 2)
+        val ids = ArrayList<Int>(text.length + 10)
         ids.add(bosId)
-        val ctx = if (prefixContext.length > 24) prefixContext.takeLast(24) else prefixContext
+        val ctx = if (prefixContext.length > 8) prefixContext.takeLast(8) else prefixContext
         for (ch in ctx) appendCharTokens(ch, ids)
         val ctxTokenCount = ids.size - 1
         for (ch in text) appendCharTokens(ch, ids)
@@ -91,64 +113,74 @@ class OnnxNeuralScorer {
         }
     }
 
-    fun scoreCandidates(candidates: List<String>, prefixContext: String = ""): DoubleArray {
-        val ortEnv = env
-        val ortSession = session
-        if (!isReady || ortEnv == null || ortSession == null || candidates.isEmpty()) {
-            return DoubleArray(candidates.size) { 0.0 }
-        }
-        return runCatching {
-            val encoded = candidates.map { encodeText(it, prefixContext) }
-            val seqs = encoded.map { it.first }
-            val batch = seqs.size
-            val maxLen = seqs.maxOf { it.size }
-            if (maxLen < 2) return@runCatching DoubleArray(batch) { 0.0 }
+    /**
+     * Runs ONNX scoring only if no inference is currently active; returns null when busy/not ready.
+     */
+    fun tryScoreCandidates(candidates: List<String>, prefixContext: String = ""): DoubleArray? {
+        if (!isReady || candidates.isEmpty()) return null
+        if (!busy.compareAndSet(false, true)) return null
+        return try {
+            synchronized(runLock) {
+                val ortEnv = env
+                val ortSession = session
+                if (!isReady || ortEnv == null || ortSession == null) return@synchronized null
+                runCatching {
+                    val encoded = candidates.map { encodeText(it, prefixContext) }
+                    val seqs = encoded.map { it.first }
+                    val batch = seqs.size
+                    val maxLen = seqs.maxOf { it.size }
+                    if (maxLen < 2) return@runCatching DoubleArray(batch) { 0.0 }
 
-            val flat = LongArray(batch * maxLen)
-            for (b in 0 until batch) {
-                val s = seqs[b]
-                for (t in s.indices) flat[b * maxLen + t] = s[t].toLong()
-            }
-
-            val scores = DoubleArray(batch)
-            OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(flat), longArrayOf(batch.toLong(), maxLen.toLong())).use { tensor ->
-                ortSession.run(mapOf("input_ids" to tensor)).use { result ->
-                    val outTensor = result.get(0) as OnnxTensor
-                    val shape = outTensor.info.shape
-                    if (shape.size != 3 || shape[2].toInt() != vocabSize) {
-                        lastError = "Unexpected output shape: ${shape.contentToString()}"
-                        return@runCatching DoubleArray(batch) { 0.0 }
-                    }
-                    val buf = outTensor.floatBuffer
+                    val flat = LongArray(batch * maxLen)
                     for (b in 0 until batch) {
-                        val seq = seqs[b]
-                        val startT = encoded[b].second
-                        var sumLogProb = 0.0
-                        for (t in startT until (seq.size - 1)) {
-                            val base = (b * maxLen + t) * vocabSize
-                            var maxVal = Float.NEGATIVE_INFINITY
-                            for (v in 0 until vocabSize) {
-                                val x = buf.get(base + v)
-                                if (x > maxVal) maxVal = x
-                            }
-                            var sumExp = 0.0
-                            for (v in 0 until vocabSize) {
-                                sumExp += exp((buf.get(base + v) - maxVal).toDouble())
-                            }
-                            val target = seq[t + 1]
-                            sumLogProb += (buf.get(base + target) - maxVal).toDouble() - ln(sumExp)
-                        }
-                        scores[b] = sumLogProb
+                        val s = seqs[b]
+                        for (t in s.indices) flat[b * maxLen + t] = s[t].toLong()
                     }
-                }
+
+                    val scores = DoubleArray(batch)
+                    OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(flat), longArrayOf(batch.toLong(), maxLen.toLong())).use { tensor ->
+                        ortSession.run(mapOf("input_ids" to tensor)).use { result ->
+                            val outTensor = result.get(0) as OnnxTensor
+                            val shape = outTensor.info.shape
+                            if (shape.size != 3 || shape[2].toInt() != vocabSize) {
+                                lastError = "Unexpected output shape: ${shape.contentToString()}"
+                                TinyLog.e("ONNX", lastError)
+                                return@runCatching DoubleArray(batch) { 0.0 }
+                            }
+                            val buf = outTensor.floatBuffer
+                            val vLen = vocabSize
+                            val row = rowBuf
+                            for (b in 0 until batch) {
+                                val seq = seqs[b]
+                                val startT = encoded[b].second
+                                var sumLogProb = 0.0
+                                for (t in startT until (seq.size - 1)) {
+                                    val base = (b * maxLen + t) * vLen
+                                    (buf as java.nio.Buffer).position(base)
+                                    buf.get(row, 0, vLen)
+                                    var maxVal = Float.NEGATIVE_INFINITY
+                                    for (v in 0 until vLen) if (row[v] > maxVal) maxVal = row[v]
+                                    var sumExp = 0.0
+                                    for (v in 0 until vLen) sumExp += exp((row[v] - maxVal).toDouble())
+                                    val target = seq[t + 1]
+                                    sumLogProb += (row[target] - maxVal).toDouble() - ln(sumExp)
+                                }
+                                scores[b] = sumLogProb
+                            }
+                        }
+                    }
+                    scores
+                }.onFailure { err ->
+                    lastError = "ONNX run: ${err.javaClass.simpleName}: ${err.message}"
+                    TinyLog.e("ONNX", "Inference error", err)
+                }.getOrNull()
             }
-            scores
-        }.onFailure { err ->
-            lastError = "ONNX run: ${err.javaClass.simpleName}: ${err.message}"
-        }.getOrElse { DoubleArray(candidates.size) { 0.0 } }
+        } finally {
+            busy.set(false)
+        }
     }
 
-    fun close() {
+    fun close() = synchronized(loadLock) {
         runCatching { session?.close() }
         session = null
         isReady = false

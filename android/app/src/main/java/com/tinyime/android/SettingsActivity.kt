@@ -1,5 +1,7 @@
 package com.tinyime.android
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -10,26 +12,35 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.tinyime.android.engine.EngineMetrics
 import com.tinyime.android.engine.ImeEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Onboarding, preferences, live performance diagnostics, and WeChat-style test pad.
+ * Onboarding, preferences, background-polled live diagnostics, one-tap log copy/share, and test pad.
  */
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var engine: ImeEngine
     private lateinit var tvDiagnostics: TextView
+    private lateinit var tvLogPreview: TextView
+    private var lastRenderedStatus = ""
+    private var lastRenderedLog = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TinyLog.init(this)
         setContentView(R.layout.activity_settings)
 
         engine = ImeEngine.getInstance(this)
         val prefs = getSharedPreferences("tinyime_prefs", MODE_PRIVATE)
         tvDiagnostics = findViewById(R.id.tvDiagnostics)
+        tvLogPreview = findViewById(R.id.tvLogPreview)
+        findViewById<TextView>(R.id.tvAppTitle).text = "TinyIME 轻言输入法 ${TinyLog.getVersionString(this)}"
 
         findViewById<Button>(R.id.btnEnableIme).setOnClickListener {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
@@ -46,17 +57,88 @@ class SettingsActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnClearUserDict).setOnClickListener {
             engine.userDb.clearAll()
+            engine.decoder.invalidateCache()
             Toast.makeText(this, "已清空本地个人词频记忆", Toast.LENGTH_SHORT).show()
-            renderMetrics()
+            refreshDiagnosticsOnce()
+        }
+        findViewById<Button>(R.id.btnCopyLog).setOnClickListener { copyFullDiagnostics() }
+        findViewById<Button>(R.id.btnShareLog).setOnClickListener { shareFullDiagnostics() }
+        findViewById<Button>(R.id.btnClearLog).setOnClickListener {
+            TinyLog.clearAll(this)
+            Toast.makeText(this, "已清空日志与崩溃记录", Toast.LENGTH_SHORT).show()
+            refreshDiagnosticsOnce()
         }
 
         lifecycleScope.launch {
             engine.initAsync()
             while (isActive) {
-                renderMetrics()
-                delay(1200L)
+                pullAndRenderDiagnostics()
+                delay(1500L)
             }
         }
+    }
+
+    private fun refreshDiagnosticsOnce() {
+        lifecycleScope.launch { pullAndRenderDiagnostics() }
+    }
+
+    private suspend fun pullAndRenderDiagnostics() {
+        val (statusText, logTail) = withContext(Dispatchers.IO) {
+            val m = engine.getMetrics()
+            val crash = TinyLog.readLastCrash(this@SettingsActivity)
+            val tail = TinyLog.readRecentLines(this@SettingsActivity, 24).ifEmpty { "(暂无运行日志)" }
+            formatStatusText(m, crash) to tail
+        }
+        if (statusText != lastRenderedStatus) {
+            lastRenderedStatus = statusText
+            tvDiagnostics.text = statusText
+        }
+        if (logTail != lastRenderedLog) {
+            lastRenderedLog = logTail
+            tvLogPreview.text = logTail
+        }
+    }
+
+    private fun copyFullDiagnostics() {
+        lifecycleScope.launch {
+            val report = buildReportOnIo()
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("TinyIME Diagnostic Report", report))
+            Toast.makeText(this@SettingsActivity, "完整诊断与崩溃日志已复制到剪贴板", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun shareFullDiagnostics() {
+        lifecycleScope.launch {
+            val report = buildReportOnIo()
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "TinyIME Diagnostic Log")
+                putExtra(Intent.EXTRA_TEXT, report)
+            }
+            startActivity(Intent.createChooser(send, "分享 TinyIME 诊断日志"))
+        }
+    }
+
+    private suspend fun buildReportOnIo(): String = withContext(Dispatchers.IO) {
+        val m = engine.getMetrics()
+        val crash = TinyLog.readLastCrash(this@SettingsActivity)
+        TinyLog.buildFullReport(this@SettingsActivity, formatStatusText(m, crash))
+    }
+
+    private fun formatStatusText(m: EngineMetrics, crash: String): String = buildString {
+        appendLine("应用版本:   ${TinyLog.getVersionString(this@SettingsActivity)}")
+        appendLine("引擎初始化: ${if (engine.isInitialized) "完成 (${m.initElapsedMs} ms)" else "加载中..."}")
+        appendLine("资产目录:   ${m.assetFiles.joinToString(", ").ifEmpty { "(空)" }}")
+        appendLine("词库资产:   ${if (m.assetsLoaded) "✅ ${m.zhWordCount}词 / ${m.bigramCount}二元组 / ${m.enWordCount}英文" else "⚠️ 仅内置精简词库"}")
+        appendLine("12.6M ONNX: ${if (m.neuralReady) "✅ INT8 就绪" else "⚠️ 未就绪"}")
+        appendLine("OpenCC繁简: ${if (m.openCcReady) "✅ s2tw ${m.openCcCount}条" else "⚠️ 未就绪"}")
+        appendLine("个人词条数: ${m.userWordCount}")
+        appendLine("首拍召回:   avg=${"%.2f".format(m.fastAvgMs)} ms | P95=${"%.2f".format(m.fastP95Ms)} ms")
+        appendLine("神经重排:   avg=${"%.1f".format(m.nnAvgMs)} ms | P95=${"%.1f".format(m.nnP95Ms)} ms | 超时=${m.nnTimeoutCount} | 跳过=${m.nnSkipCount}")
+        appendLine("触控峰值:   ${"%.2f".format(m.maxTouchMs)} ms | 内存=${"%.1f".format(m.rssMb)} MB")
+        appendLine("最近错误:   ${m.lastError}")
+        append("最近崩溃:   ${if (crash.isEmpty()) "无" else crash.lineSequence().take(4).joinToString(" | ")}")
     }
 
     private fun bindSwitch(
@@ -70,20 +152,5 @@ class SettingsActivity : AppCompatActivity() {
         sw.setOnCheckedChangeListener { _, checked ->
             prefs.edit().putBoolean(key, checked).apply()
         }
-    }
-
-    private fun renderMetrics() {
-        val m = engine.getMetrics()
-        val statusText = buildString {
-            appendLine("引擎初始化: ${if (engine.isInitialized) "完成" else "加载中..."}")
-            appendLine("词库资产:   ${if (m.assetsLoaded) "✅ 已挂载 V2 词库" else "⚠️ 仅内置精简词库 (未打入资产zip)"}")
-            appendLine("12.6M ONNX: ${if (m.neuralReady) "✅ INT8 就绪" else "⚠️ 未就绪"}")
-            appendLine("OpenCC繁简: ${if (m.openCcReady) "✅ s2tw 就绪" else "⚠️ 未就绪"}")
-            appendLine("个人词条数: ${m.userWordCount}")
-            appendLine("平均延迟:   ${"%.2f".format(m.avgLatencyMs)} ms | P95: ${"%.2f".format(m.p95LatencyMs)} ms")
-            appendLine("进程内存:   ${"%.1f".format(m.rssMb)} MB")
-            append("异常日志:   ${m.lastError}")
-        }
-        tvDiagnostics.text = statusText
     }
 }

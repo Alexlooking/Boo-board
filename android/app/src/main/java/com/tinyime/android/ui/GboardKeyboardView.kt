@@ -1,25 +1,20 @@
 package com.tinyime.android.ui
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
-import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import android.widget.PopupWindow
-import android.widget.TextView
-import androidx.core.content.ContextCompat
-import com.tinyime.android.R
+import com.tinyime.android.TinyLog
 import kotlin.math.abs
 
 /**
- * Custom 5-row Canvas keyboard view faithful to Gboard dark/light proportions:
- * top digit row, top-right symbol hints, vector function icons, pill keys, and spacebar swipe.
+ * Touch controller for the 5-row Gboard Canvas keyboard with nearest-key snap,
+ * true multi-touch rollover commit, in-process preview overlay, and zero IPC jank.
  */
 class GboardKeyboardView @JvmOverloads constructor(
     context: Context,
@@ -32,64 +27,50 @@ class GboardKeyboardView @JvmOverloads constructor(
         fun onMoveCursor(delta: Int)
     }
 
+    private data class PointerTrack(
+        var key: DrawnKey,
+        var longPressHandled: Boolean = false,
+        var committed: Boolean = false
+    )
+
     var listener: Listener? = null
+    var previewOverlay: KeyPreviewOverlayView? = null
+    var onTouchLatencyMs: ((Double) -> Unit)? = null
     var hapticEnabled: Boolean = true
     var popupEnabled: Boolean = true
 
+    private val painter = KeyboardCanvasPainter(context)
     private var rows: List<List<KeySpec>> = emptyList()
-    private val drawnKeys = ArrayList<DrawnKey>(52)
-    private var pressedKey: DrawnKey? = null
-    private var activePointerId = MotionEvent.INVALID_POINTER_ID
+    private var drawnKeys: List<DrawnKey> = emptyList()
+    private val activePointers = HashMap<Int, PointerTrack>(4)
+    private var primaryPointerId = MotionEvent.INVALID_POINTER_ID
     private var downX = 0f
     private var lastSpaceX = 0f
     private var spaceMoved = false
-    private var longPressHandled = false
 
     private val handler = Handler(Looper.getMainLooper())
-    private val previewView = TextView(context).apply {
-        setBackgroundResource(R.drawable.bg_key_popup)
-        setTextColor(ContextCompat.getColor(context, R.color.ime_text_primary))
-        textSize = 23f
-        gravity = Gravity.CENTER
-    }
-    private val previewPopup = PopupWindow(previewView, dp(48f).toInt(), dp(56f).toInt(), false).apply {
-        isTouchable = false
-        isClippingEnabled = false
-    }
-
-    private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-    }
-    private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.RIGHT
-        textSize = sp(10.5f)
-    }
-    private val spacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        textSize = sp(13.5f)
-    }
-
-    private val cornerR = dp(8f)
-    private val hGap = dp(5f)
-    private val vGap = dp(7.5f)
     private val cursorStepPx = dp(14f)
     private val touchSlopPx = dp(18f)
+    private val snapSlopSq = dp(22f) * dp(22f)
+    private val kbLoc = IntArray(2)
+    private val ovLoc = IntArray(2)
 
     private val longPressTask = Runnable {
-        val k = pressedKey ?: return@Runnable
-        if (k.spec.longPressOutput.isNotEmpty()) {
-            longPressHandled = true
+        if (activePointers.size != 1) return@Runnable
+        val track = activePointers[primaryPointerId] ?: return@Runnable
+        if (!track.committed && track.key.spec.longPressOutput.isNotEmpty()) {
+            track.longPressHandled = true
+            track.committed = true
             fireHaptic()
-            previewView.text = k.spec.longPressOutput
-            listener?.onKeyOutput(k.spec.longPressOutput)
+            showOverlayPreview(track.key, track.key.spec.longPressOutput)
+            listener?.onKeyOutput(track.key.spec.longPressOutput)
         }
     }
 
     private val backspaceRepeatTask = object : Runnable {
         override fun run() {
-            val k = pressedKey ?: return
-            if (k.spec.action == KeyAction.BACKSPACE) {
+            val track = activePointers[primaryPointerId] ?: return
+            if (track.key.spec.action == KeyAction.BACKSPACE) {
                 fireHaptic()
                 listener?.onAction(KeyAction.BACKSPACE)
                 handler.postDelayed(this, 55L)
@@ -97,179 +78,178 @@ class GboardKeyboardView @JvmOverloads constructor(
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        painter.refreshColors(context)
+        invalidate()
+    }
+
     fun setLayout(newRows: List<List<KeySpec>>) {
         rows = newRows
-        rebuildKeyRects()
+        drawnKeys = painter.buildKeyRects(rows, width, height)
         invalidate()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        rebuildKeyRects()
-    }
-
-    private fun rebuildKeyRects() {
-        drawnKeys.clear()
-        if (width <= 0 || height <= 0 || rows.isEmpty()) return
-        val padH = dp(4f)
-        val padTop = dp(4f)
-        val padBottom = dp(4f)
-        val rowCount = rows.size
-        val hasTopNumRow = rowCount == 5
-        val rowWeightSum = if (hasTopNumRow) 0.82f + (rowCount - 1) else rowCount.toFloat()
-        val unitRowH = (height - padTop - padBottom - vGap * (rowCount - 1)) / rowWeightSum
-
-        var curY = padTop
-        for (rIdx in rows.indices) {
-            val row = rows[rIdx]
-            val rh = if (hasTopNumRow && rIdx == 0) unitRowH * 0.82f else unitRowH
-            val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
-            val usableW = width - padH * 2f
-            val isMiddleLetterRow = (hasTopNumRow && rIdx == 2 && row.size == 9) || (!hasTopNumRow && rIdx == 1 && row.size == 9)
-            val extraMargin = if (isMiddleLetterRow) (usableW / 10f) * 0.5f else 0f
-            val rowW = usableW - extraMargin * 2f
-            val unitW = (rowW - hGap * (row.size - 1)) / totalWeight
-            var curX = padH + extraMargin
-            for (spec in row) {
-                val kw = unitW * spec.weight
-                drawnKeys.add(DrawnKey(spec, RectF(curX, curY, curX + kw, curY + rh)))
-                curX += kw + hGap
-            }
-            curY += rh + vGap
-        }
+        drawnKeys = painter.buildKeyRects(rows, w, h)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val ctx = context
-        val colPrimary = ContextCompat.getColor(ctx, R.color.ime_text_primary)
-        val colSecondary = ContextCompat.getColor(ctx, R.color.ime_text_secondary)
-        val colAccentFg = ContextCompat.getColor(ctx, R.color.ime_accent_fg)
-
-        for (dk in drawnKeys) {
-            val isPressed = dk == pressedKey
-            val spec = dk.spec
-            val r = dk.rect
-            val bgColor = when {
-                spec.isAccent && isPressed -> ContextCompat.getColor(ctx, R.color.ime_accent_pressed)
-                spec.isAccent -> ContextCompat.getColor(ctx, R.color.ime_accent_bg)
-                spec.isFunc && isPressed -> ContextCompat.getColor(ctx, R.color.ime_func_pressed)
-                spec.isFunc -> ContextCompat.getColor(ctx, R.color.ime_func_bg)
-                isPressed -> ContextCompat.getColor(ctx, R.color.ime_key_pressed)
-                else -> ContextCompat.getColor(ctx, R.color.ime_key_bg)
-            }
-            val radius = if (spec.isPill) r.height() / 2f else cornerR
-            keyPaint.color = bgColor
-            canvas.drawRoundRect(r, radius, radius, keyPaint)
-
-            if (spec.icon != KeyIcon.NONE) {
-                val fg = if (spec.isAccent) colAccentFg else colPrimary
-                KeyboardIconPainter.draw(canvas, spec.icon, r, fg, resources.displayMetrics.density)
-            } else if (spec.action == KeyAction.SPACE) {
-                spacePaint.color = colSecondary
-                val y = r.centerY() - (spacePaint.descent() + spacePaint.ascent()) / 2f
-                canvas.drawText(spec.label, r.centerX(), y, spacePaint)
-            } else {
-                textPaint.color = if (spec.isAccent) colAccentFg else colPrimary
-                textPaint.textSize = when {
-                    spec.label.length >= 2 -> sp(14f)
-                    spec.isFunc -> sp(18f)
-                    else -> sp(20.5f)
-                }
-                val yOffset = if (spec.subHint.isNotEmpty() && !spec.isFunc) dp(2.5f) else 0f
-                val y = r.centerY() + yOffset - (textPaint.descent() + textPaint.ascent()) / 2f
-                canvas.drawText(spec.label, r.centerX(), y, textPaint)
-                if (spec.subHint.isNotEmpty()) {
-                    subPaint.color = colSecondary
-                    if (spec.isFunc) {
-                        subPaint.textAlign = Paint.Align.CENTER
-                        canvas.drawText(spec.subHint, r.centerX(), r.top + dp(13.5f), subPaint)
-                        subPaint.textAlign = Paint.Align.RIGHT
-                    } else {
-                        canvas.drawText(spec.subHint, r.right - dp(4.5f), r.top + dp(12.5f), subPaint)
-                    }
-                }
-            }
+        painter.drawKeys(canvas, drawnKeys) { dk ->
+            activePointers.values.any { it.key === dk && !it.committed }
         }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
+        val t0 = System.nanoTime()
+        val action = event.actionMasked
+        when (action) {
             MotionEvent.ACTION_DOWN -> {
-                activePointerId = event.getPointerId(0)
+                handler.removeCallbacks(longPressTask); handler.removeCallbacks(backspaceRepeatTask)
+                activePointers.clear()
                 val k = findKey(event.x, event.y) ?: return false
-                pressedKey = k; downX = event.x; lastSpaceX = event.x
-                spaceMoved = false; longPressHandled = false
-                fireHaptic()
-                if (!k.spec.isFunc && k.spec.action == KeyAction.CHAR) showPreview(k)
-                if (k.spec.longPressOutput.isNotEmpty()) handler.postDelayed(longPressTask, 420L)
-                if (k.spec.action == KeyAction.BACKSPACE) {
-                    listener?.onAction(KeyAction.BACKSPACE)
-                    handler.postDelayed(backspaceRepeatTask, 380L)
-                }
+                beginPointer(event.getPointerId(0), k, event.x, allowLongPress = true)
                 invalidate()
-                return true
             }
-            MotionEvent.ACTION_MOVE -> {
-                val idx = event.findPointerIndex(activePointerId)
-                if (idx < 0) return true
-                val x = event.getX(idx)
-                val cur = pressedKey ?: return true
-                if (cur.spec.action == KeyAction.SPACE) {
-                    if (!spaceMoved && abs(x - downX) > touchSlopPx) spaceMoved = true
-                    if (spaceMoved) {
-                        val dx = x - lastSpaceX
-                        if (abs(dx) >= cursorStepPx) {
-                            val steps = (dx / cursorStepPx).toInt()
-                            if (steps != 0) {
-                                listener?.onMoveCursor(steps)
-                                lastSpaceX += steps * cursorStepPx
-                            }
-                        }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                handler.removeCallbacks(longPressTask); handler.removeCallbacks(backspaceRepeatTask)
+                commitPendingCharPointers()
+                val idx = event.actionIndex
+                val px = event.getX(idx)
+                findKey(px, event.getY(idx))?.let { beginPointer(event.getPointerId(idx), it, px, allowLongPress = false) }
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> handleMove(event)
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                val idx = if (action == MotionEvent.ACTION_UP) 0 else event.actionIndex
+                val track = activePointers.remove(event.getPointerId(idx))
+                if (activePointers.isEmpty()) {
+                    handler.removeCallbacks(longPressTask); handler.removeCallbacks(backspaceRepeatTask)
+                    previewOverlay?.hide()
+                } else {
+                    primaryPointerId = activePointers.keys.first()
+                }
+                if (track != null && !track.committed && !track.longPressHandled) dispatchTrack(track)
+                invalidate()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacks(longPressTask); handler.removeCallbacks(backspaceRepeatTask)
+                val had = activePointers.size
+                activePointers.clear(); previewOverlay?.hide(); invalidate()
+                if (had > 0) TinyLog.w("Touch", "ACTION_CANCEL dropped $had pointer(s)")
+            }
+            else -> return super.onTouchEvent(event)
+        }
+        onTouchLatencyMs?.invoke((System.nanoTime() - t0) / 1_000_000.0)
+        return true
+    }
+
+    private fun beginPointer(pid: Int, k: DrawnKey, x: Float, allowLongPress: Boolean) {
+        activePointers[pid] = PointerTrack(k)
+        primaryPointerId = pid; downX = x; lastSpaceX = x; spaceMoved = false
+        fireHaptic()
+        if (!k.spec.isFunc && k.spec.action == KeyAction.CHAR) showOverlayPreview(k, k.spec.label)
+        if (allowLongPress && k.spec.longPressOutput.isNotEmpty()) handler.postDelayed(longPressTask, 460L)
+        if (k.spec.action == KeyAction.BACKSPACE) {
+            listener?.onAction(KeyAction.BACKSPACE)
+            handler.postDelayed(backspaceRepeatTask, 380L)
+        }
+    }
+
+    private fun commitPendingCharPointers() {
+        val it = activePointers.entries.iterator()
+        while (it.hasNext()) {
+            val track = it.next().value
+            if (!track.committed && !track.longPressHandled && track.key.spec.action == KeyAction.CHAR) {
+                track.committed = true
+                listener?.onKeyOutput(track.key.spec.output)
+                it.remove()
+            }
+        }
+    }
+
+    private fun handleMove(event: MotionEvent) {
+        val idx = event.findPointerIndex(primaryPointerId)
+        if (idx < 0) return
+        val x = event.getX(idx)
+        val y = event.getY(idx)
+        val track = activePointers[primaryPointerId] ?: return
+        if (track.key.spec.action == KeyAction.SPACE) {
+            previewOverlay?.hide()
+            if (!spaceMoved && abs(x - downX) > touchSlopPx) spaceMoved = true
+            if (spaceMoved) {
+                val dx = x - lastSpaceX
+                if (abs(dx) >= cursorStepPx) {
+                    val steps = (dx / cursorStepPx).toInt()
+                    if (steps != 0) {
+                        listener?.onMoveCursor(steps)
+                        lastSpaceX += steps * cursorStepPx
                     }
                 }
-                return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            return
+        }
+        if (activePointers.size == 1 && !track.committed && !track.longPressHandled && track.key.spec.action == KeyAction.CHAR) {
+            val slid = findKey(x, y)
+            if (slid != null && !slid.spec.isFunc && slid.spec.action == KeyAction.CHAR && slid !== track.key) {
                 handler.removeCallbacks(longPressTask)
-                handler.removeCallbacks(backspaceRepeatTask)
-                val upKey = pressedKey; pressedKey = null; dismissPreview(); invalidate()
-                if (event.actionMasked == MotionEvent.ACTION_UP && upKey != null && !longPressHandled) {
-                    val spec = upKey.spec
-                    when (spec.action) {
-                        KeyAction.BACKSPACE -> Unit
-                        KeyAction.SPACE -> if (!spaceMoved) listener?.onAction(KeyAction.SPACE)
-                        KeyAction.CHAR -> listener?.onKeyOutput(spec.output)
-                        else -> listener?.onAction(spec.action)
-                    }
-                }
-                return true
+                track.key = slid
+                showOverlayPreview(slid, slid.spec.label)
+                if (slid.spec.longPressOutput.isNotEmpty()) handler.postDelayed(longPressTask, 460L)
+                invalidate()
             }
         }
-        return super.onTouchEvent(event)
     }
 
-    private fun findKey(x: Float, y: Float): DrawnKey? = drawnKeys.firstOrNull { it.rect.contains(x, y) }
-
-    private fun showPreview(dk: DrawnKey) {
-        if (!popupEnabled || !isAttachedToWindow) return
-        val loc = IntArray(2); getLocationInWindow(loc)
-        previewView.text = dk.spec.label
-        val px = (loc[0] + dk.rect.centerX() - previewPopup.width / 2f).toInt()
-        val py = (loc[1] + dk.rect.top - previewPopup.height - dp(4f)).toInt()
-        runCatching {
-            if (previewPopup.isShowing) previewPopup.update(px, py, -1, -1)
-            else previewPopup.showAtLocation(this, Gravity.NO_GRAVITY, px, py)
+    private fun dispatchTrack(track: PointerTrack) {
+        track.committed = true
+        when (val action = track.key.spec.action) {
+            KeyAction.BACKSPACE -> Unit
+            KeyAction.SPACE -> if (!spaceMoved) listener?.onAction(KeyAction.SPACE)
+            KeyAction.CHAR -> listener?.onKeyOutput(track.key.spec.output)
+            else -> listener?.onAction(action)
         }
     }
 
-    private fun dismissPreview() = runCatching { if (previewPopup.isShowing) previewPopup.dismiss() }
-    private fun fireHaptic() { if (hapticEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
+    private fun findKey(x: Float, y: Float): DrawnKey? {
+        drawnKeys.firstOrNull { it.rect.contains(x, y) }?.let { return it }
+        var best: DrawnKey? = null
+        var bestDistSq = snapSlopSq
+        for (dk in drawnKeys) {
+            val r = dk.rect
+            val dx = if (x < r.left) r.left - x else if (x > r.right) x - r.right else 0f
+            val dy = if (y < r.top) r.top - y else if (y > r.bottom) y - r.bottom else 0f
+            val d2 = dx * dx + dy * dy
+            if (d2 < bestDistSq) {
+                bestDistSq = d2
+                best = dk
+            }
+        }
+        return best
+    }
+
+    private fun showOverlayPreview(dk: DrawnKey, label: String) {
+        val ov = previewOverlay ?: return
+        if (!popupEnabled || !isAttachedToWindow || !ov.isAttachedToWindow) return
+        getLocationInWindow(kbLoc)
+        ov.getLocationInWindow(ovLoc)
+        val dx = (kbLoc[0] - ovLoc[0]).toFloat()
+        val dy = (kbLoc[1] - ovLoc[1]).toFloat()
+        ov.show(label, dk.rect.left + dx, dk.rect.top + dy, dk.rect.right + dx)
+    }
+
+    private fun fireHaptic() {
+        if (hapticEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
 
     override fun onDetachedFromWindow() {
-        handler.removeCallbacksAndMessages(null); dismissPreview(); super.onDetachedFromWindow()
+        handler.removeCallbacksAndMessages(null)
+        activePointers.clear()
+        previewOverlay?.hide()
+        super.onDetachedFromWindow()
     }
 
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
-    private fun sp(v: Float): Float = v * resources.displayMetrics.scaledDensity
 }
