@@ -2,6 +2,8 @@ package com.tinyime.android
 
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import com.tinyime.android.engine.CandidateItem
+import com.tinyime.android.engine.EngineMetrics
 import com.tinyime.android.engine.InputLangMode
 import com.tinyime.android.ui.KeyIcon
 
@@ -36,4 +38,20 @@ object InputHostHelper {
         InputLangMode.ZH_HANT -> "繁體"
         InputLangMode.EN -> "English"
     }
+
+    fun nextTraditionalMode(langMode: InputLangMode, lastZhMode: InputLangMode): InputLangMode =
+        if (langMode == InputLangMode.EN) {
+            if (lastZhMode == InputLangMode.ZH_HANS) InputLangMode.ZH_HANT else InputLangMode.ZH_HANS
+        } else if (langMode == InputLangMode.ZH_HANS) InputLangMode.ZH_HANT else InputLangMode.ZH_HANS
+
+    fun resolveBadge(isSecure: Boolean, initialized: Boolean, m: EngineMetrics): String = when {
+        isSecure -> "🔒 无痕"
+        !initialized -> "加载中..."
+        m.assetsLoaded && m.neuralReady -> "12.6M"
+        !m.assetsLoaded -> "⚠️缺词库"
+        else -> "仅词库"
+    }
+
+    fun filterForGrid(items: List<CandidateItem>, singleCharOnly: Boolean): List<CandidateItem> =
+        if (singleCharOnly) items.filter { it.canonical.length == 1 } else items
 }

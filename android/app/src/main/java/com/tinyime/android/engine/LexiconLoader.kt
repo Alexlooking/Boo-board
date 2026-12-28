@@ -6,6 +6,7 @@ import kotlin.system.measureTimeMillis
 
 internal class LexiconData(
     val zhLexicon: Map<String, List<Pair<String, Float>>>,
+    val singleCharLexicon: Map<String, List<Pair<String, Float>>>,
     val prefixBuckets: Map<String, List<Triple<String, String, Float>>>,
     val bigrams: Map<String, Float>,
     val enBuckets: Map<String, List<Pair<String, Float>>>,
@@ -18,16 +19,25 @@ internal class LexiconData(
 internal data class LexiconLoadResult(val data: LexiconData, val loaded: Boolean, val error: String)
 
 /**
- * Loads compressed V2 ZH lexicon, Bigram, and EN lexicon assets into immutable lookup snapshots.
+ * Loads compressed V2 ZH lexicon, uncapped single-char tables, Bigram, and EN lexicon assets.
  */
 internal object LexiconLoader {
 
+    private val singleCharPatches = listOf(
+        "bo" to "柏", "ni" to "妮", "si" to "思", "bang" to "邦", "bu" to "布",
+        "en" to "嗯", "o" to "哦", "wa" to "哇", "sha" to "啥", "zan" to "咱",
+        "ei" to "诶", "ma" to "嘛", "da" to "哒", "miao" to "喵", "za" to "咋",
+        "bei" to "呗", "na" to "呐", "ai" to "唉", "hei" to "嘿", "ha" to "哈",
+        "yo" to "哟", "ya" to "呀"
+    )
+
     fun loadFromAssets(context: Context): LexiconLoadResult {
         val zhLex = HashMap<String, MutableList<Pair<String, Float>>>(32768)
+        val singleChars = HashMap<String, MutableList<Pair<String, Float>>>(512)
         val prefixes = HashMap<String, MutableList<Triple<String, String, Float>>>(4096)
-        val bigramMap = HashMap<String, Float>(163840)
+        val bigramMap = HashMap<String, Float>(98304)
         val enBuckets = HashMap<String, MutableList<Pair<String, Float>>>(1024)
-        val enExact = HashMap<String, Float>(65536)
+        val enExact = HashMap<String, Float>(32768)
         val errs = ArrayList<String>(3)
         var zhEntries = 0
         var bgEntries = 0
@@ -39,21 +49,31 @@ internal object LexiconLoader {
                 val p1 = line.indexOf('\t')
                 val p2 = if (p1 > 0) line.indexOf('\t', p1 + 1) else -1
                 if (p1 > 0 && p2 > p1) {
+                    val py = line.substring(0, p1)
                     val w = line.substring(p1 + 1, p2)
-                    if (w.length == 1 || multiWords < 120_000) {
-                        val py = line.substring(0, p1)
-                        val sc = line.substring(p2 + 1).toFloatOrNull() ?: -10f
-                        val list = zhLex.getOrPut(py) { ArrayList(4) }
-                        if (list.size < 14) {
-                            list.add(w to sc)
+                    val sc = line.substring(p2 + 1).toFloatOrNull() ?: -10f
+                    if (w.length == 1) {
+                        val sList = singleChars.getOrPut(py) { ArrayList(16) }
+                        if (sList.size < 250) {
+                            sList.add(w to sc)
                             zhEntries++
-                            if (w.length > 1) multiWords++
+                        }
+                        val zList = zhLex.getOrPut(py) { ArrayList(4) }
+                        if (zList.size < 14) zList.add(w to sc)
+                        indexPrefix(prefixes, py, w, sc)
+                    } else if (multiWords < 120_000) {
+                        val zList = zhLex.getOrPut(py) { ArrayList(4) }
+                        if (zList.size < 14) {
+                            zList.add(w to sc)
+                            zhEntries++
+                            multiWords++
                         }
                         indexPrefix(prefixes, py, w, sc)
                     }
                 }
                 true
             }
+            applySinglePatches(zhLex, singleChars)
             readLines(context, "tinyime/bigram_zh.tsv", "Bigram", errs) { line ->
                 if (bgEntries >= 80_000) return@readLines false
                 val p1 = line.indexOf('\t')
@@ -83,7 +103,7 @@ internal object LexiconLoader {
         TinyLog.i("Decoder", "Assets read in ${elapsedMs}ms | zh=$zhEntries, bg=$bgEntries, en=$enEntries")
         return if (zhEntries > 0) {
             LexiconLoadResult(
-                LexiconData(zhLex, prefixes, bigramMap, enBuckets, enExact, zhEntries, bgEntries, enEntries),
+                LexiconData(zhLex, singleChars, prefixes, bigramMap, enBuckets, enExact, zhEntries, bgEntries, enEntries),
                 loaded = true,
                 error = errs.joinToString(" | ")
             )
@@ -91,6 +111,18 @@ internal object LexiconLoader {
             val msg = errs.joinToString(" | ").ifEmpty { "ZH lexicon returned 0 rows" }
             TinyLog.w("Decoder", "Fallback lexicon active: $msg")
             LexiconLoadResult(buildFallbackData(), loaded = false, error = msg)
+        }
+    }
+
+    private fun applySinglePatches(
+        zhLex: HashMap<String, MutableList<Pair<String, Float>>>,
+        singleChars: HashMap<String, MutableList<Pair<String, Float>>>
+    ) {
+        for ((py, ch) in singleCharPatches) {
+            val sList = singleChars.getOrPut(py) { ArrayList(8) }
+            if (sList.none { it.first == ch }) sList.add(ch to -9.5f)
+            val zList = zhLex.getOrPut(py) { ArrayList(4) }
+            if (zList.size < 14 && zList.none { it.first == ch }) zList.add(ch to -9.5f)
         }
     }
 
@@ -120,16 +152,19 @@ internal object LexiconLoader {
     }
 
     fun buildFallbackData(): LexiconData {
-        val zh = HashMap<String, MutableList<Pair<String, Float>>>(16)
-        val prefixes = HashMap<String, MutableList<Triple<String, String, Float>>>(16)
+        val zh = HashMap<String, MutableList<Pair<String, Float>>>(32)
+        val single = HashMap<String, MutableList<Pair<String, Float>>>(32)
+        val prefixes = HashMap<String, MutableList<Triple<String, String, Float>>>(32)
         listOf(
             "ni" to ("你" to -2.0f), "hao" to ("好" to -2.0f), "nihao" to ("你好" to -1.5f),
             "wo" to ("我" to -2.0f), "men" to ("们" to -2.5f), "women" to ("我们" to -1.8f),
             "zai" to ("在" to -2.2f), "ganma" to ("干嘛" to -2.2f), "nizaiganma" to ("你在干嘛" to -1.2f)
         ).forEach { (py, item) ->
             zh.getOrPut(py) { ArrayList(2) }.add(item)
+            if (item.first.length == 1) single.getOrPut(py) { ArrayList(2) }.add(item)
             indexPrefix(prefixes, py, item.first, item.second)
         }
+        applySinglePatches(zh, single)
         val enB = HashMap<String, MutableList<Pair<String, Float>>>(8)
         val enE = HashMap<String, Float>(8)
         listOf("hello" to 5.5f, "wechat" to 5.0f, "ok" to 5.8f, "thanks" to 5.1f, "tomorrow" to 4.9f)
@@ -137,7 +172,7 @@ internal object LexiconLoader {
                 enE[w] = sc
                 enB.getOrPut(w.substring(0, 2)) { ArrayList(2) }.add(w to sc)
             }
-        return LexiconData(zh, prefixes, emptyMap(), enB, enE, zh.size, 0, enE.size)
+        return LexiconData(zh, single, prefixes, emptyMap(), enB, enE, zh.size, 0, enE.size)
     }
 
     private fun indexPrefix(

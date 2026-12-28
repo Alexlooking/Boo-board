@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -28,6 +29,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var engine: ImeEngine
     private lateinit var tvDiagnostics: TextView
     private lateinit var tvLogPreview: TextView
+    private lateinit var seekKbHeight: SeekBar
+    private lateinit var tvKbHeightLabel: TextView
     private var lastRenderedStatus = ""
     private var lastRenderedLog = ""
 
@@ -51,9 +54,23 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         bindSwitch(R.id.switchNeuralRerank, prefs, "neural_rerank", true)
+        bindSwitch(R.id.switchCloudSearch, prefs, "cloud_search", true)
         bindSwitch(R.id.switchTradDefault, prefs, "trad_default", false)
         bindSwitch(R.id.switchHaptic, prefs, "haptic_enabled", true)
         bindSwitch(R.id.switchPopup, prefs, "popup_enabled", true)
+
+        tvKbHeightLabel = findViewById(R.id.tvKbHeightLabel)
+        seekKbHeight = findViewById(R.id.seekKbHeight)
+        syncHeightSlider(prefs)
+        seekKbHeight.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val dp = (220 + progress).coerceIn(220, 360)
+                tvKbHeightLabel.text = "键盘高度: $dp dp"
+                if (fromUser) prefs.edit().putInt("kb_height_dp", dp).apply()
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+            override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+        })
 
         findViewById<Button>(R.id.btnClearUserDict).setOnClickListener {
             engine.userDb.clearAll()
@@ -76,6 +93,17 @@ class SettingsActivity : AppCompatActivity() {
                 delay(1500L)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::seekKbHeight.isInitialized) syncHeightSlider(getSharedPreferences("tinyime_prefs", MODE_PRIVATE))
+    }
+
+    private fun syncHeightSlider(prefs: android.content.SharedPreferences) {
+        val h = prefs.getInt("kb_height_dp", 284).coerceIn(220, 360)
+        seekKbHeight.progress = h - 220
+        tvKbHeightLabel.text = "键盘高度: $h dp"
     }
 
     private fun refreshDiagnosticsOnce() {
@@ -136,6 +164,8 @@ class SettingsActivity : AppCompatActivity() {
         appendLine("个人词条数: ${m.userWordCount}")
         appendLine("首拍召回:   avg=${"%.2f".format(m.fastAvgMs)} ms | P95=${"%.2f".format(m.fastP95Ms)} ms")
         appendLine("神经重排:   avg=${"%.1f".format(m.nnAvgMs)} ms | P95=${"%.1f".format(m.nnP95Ms)} ms | 超时=${m.nnTimeoutCount} | 跳过=${m.nnSkipCount}")
+        val cloudErr = if (m.lastCloudError.isNotEmpty()) " (${m.lastCloudError})" else ""
+        appendLine("云端搜词:   命中=${m.cloudHits} | 失败=${m.cloudFails} | 源=${m.lastCloudProvider}$cloudErr")
         appendLine("触控峰值:   ${"%.2f".format(m.maxTouchMs)} ms | 内存=${"%.1f".format(m.rssMb)} MB")
         appendLine("最近错误:   ${m.lastError}")
         append("最近崩溃:   ${if (crash.isEmpty()) "无" else crash.lineSequence().take(4).joinToString(" | ")}")

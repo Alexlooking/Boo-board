@@ -1,156 +1,187 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/imeRoot"
     android:layout_width="match_parent"
     android:layout_height="346dp">
 
-    <LinearLayout
+    <FrameLayout
+        android:id="@+id/imeCard"
         android:layout_width="match_parent"
         android:layout_height="346dp"
-        android:background="@color/ime_bg"
-        android:orientation="vertical"
-        android:paddingBottom="10dp">
+        android:background="@color/ime_bg">
 
-        <!-- 固定 52dp 顶部栏：切换工具栏与拼音+候选条零高度抖动 -->
-        <FrameLayout
+        <LinearLayout
+            android:id="@+id/cardBodyRow"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:background="@color/ime_strip_bg">
+            android:layout_height="match_parent"
+            android:orientation="horizontal">
 
             <LinearLayout
-                android:id="@+id/toolbarRow"
-                android:layout_width="match_parent"
+                android:id="@+id/oneHandedGutter"
+                android:layout_width="60dp"
                 android:layout_height="match_parent"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="8dp">
-
-                <ImageView
-                    android:id="@+id/btnSymShortcut"
-                    android:layout_width="40dp"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_candidate_item"
-                    android:padding="9dp"
-                    android:src="@drawable/ic_tb_symbols" />
-
-                <TextView
-                    android:id="@+id/btnTradToggle"
-                    android:layout_width="44dp"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_candidate_item"
-                    android:gravity="center"
-                    android:text="简"
-                    android:textColor="@color/ime_text_secondary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnLangMode"
-                    android:layout_width="52dp"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_candidate_item"
-                    android:gravity="center"
-                    android:text="中/En"
-                    android:textColor="@color/ime_text_secondary"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:id="@+id/tvModelBadge"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    android:text="12.6M"
-                    android:textColor="@color/ime_text_secondary"
-                    android:textSize="11sp" />
-
-                <ImageView
-                    android:id="@+id/btnSettings"
-                    android:layout_width="40dp"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_candidate_item"
-                    android:padding="9dp"
-                    android:src="@drawable/ic_tb_settings" />
-
-                <ImageView
-                    android:id="@+id/btnHideKeyboard"
-                    android:layout_width="40dp"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_candidate_item"
-                    android:padding="8dp"
-                    android:src="@drawable/ic_tb_hide" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/candidateContainer"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
+                android:gravity="center"
                 android:orientation="vertical"
+                android:padding="4dp"
                 android:visibility="gone">
 
                 <TextView
-                    android:id="@+id/tvComposing"
-                    android:layout_width="match_parent"
-                    android:layout_height="16dp"
-                    android:ellipsize="start"
-                    android:gravity="center_vertical"
-                    android:maxLines="1"
-                    android:paddingHorizontal="14dp"
-                    android:textColor="@color/ime_accent_bg"
-                    android:textSize="11.5sp" />
+                    android:id="@+id/btnSwapHand"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="@drawable/bg_panel_tile"
+                    android:gravity="center"
+                    android:text="⇄"
+                    android:textColor="@color/ime_text_primary"
+                    android:textSize="18sp" />
 
-                <LinearLayout
-                    android:id="@+id/candidateRow"
-                    android:layout_width="match_parent"
-                    android:layout_height="36dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="6dp">
+                <TextView
+                    android:id="@+id/btnExitOneHand"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_panel_tile"
+                    android:gravity="center"
+                    android:text="⤢"
+                    android:textColor="@color/ime_text_primary"
+                    android:textSize="18sp" />
 
-                    <androidx.recyclerview.widget.RecyclerView
-                        android:id="@+id/rvCandidates"
-                        android:layout_width="0dp"
+                <TextView
+                    android:id="@+id/btnQuickResize"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_panel_tile"
+                    android:gravity="center"
+                    android:text="↕"
+                    android:textColor="@color/ime_text_primary"
+                    android:textSize="18sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/mainColumn"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingBottom="10dp">
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:background="@color/ime_strip_bg">
+
+                    <LinearLayout
+                        android:id="@+id/toolbarRow"
+                        android:layout_width="match_parent"
                         android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:clipToPadding="false"
-                        android:paddingHorizontal="4dp" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="6dp">
 
-                    <TextView
-                        android:id="@+id/btnExpand"
-                        android:layout_width="38dp"
-                        android:layout_height="32dp"
-                        android:background="@drawable/bg_candidate_item"
-                        android:gravity="center"
-                        android:text="▾"
-                        android:textColor="@color/ime_text_secondary"
-                        android:textSize="18sp" />
+                        <ImageView android:id="@+id/btnFeatureMenu" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:padding="8dp" android:src="@drawable/ic_tb_symbols" />
+                        <ImageView android:id="@+id/btnClipboard" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:padding="8dp" android:src="@drawable/ic_tb_clipboard" />
+                        <ImageView android:id="@+id/btnEmoji" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:padding="8dp" android:src="@drawable/ic_tb_emoji" />
+                        <TextView android:id="@+id/btnTradToggle" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:gravity="center" android:text="简" android:textColor="@color/ime_text_secondary" android:textSize="14sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/btnLangMode" android:layout_width="48dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:gravity="center" android:text="中/En" android:textColor="@color/ime_text_secondary" android:textSize="13sp" />
+                        <TextView android:id="@+id/tvModelBadge" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:gravity="center" android:maxLines="1" android:text="12.6M" android:textColor="@color/ime_text_secondary" android:textSize="11sp" />
+                        <ImageView android:id="@+id/btnSettings" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:padding="8dp" android:src="@drawable/ic_tb_settings" />
+                        <ImageView android:id="@+id/btnHideKeyboard" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:padding="7dp" android:src="@drawable/ic_tb_hide" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/candidateContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView android:id="@+id/tvComposing" android:layout_width="match_parent" android:layout_height="16dp" android:ellipsize="start" android:gravity="center_vertical" android:maxLines="1" android:paddingHorizontal="14dp" android:textColor="@color/ime_accent_bg" android:textSize="11.5sp" />
+
+                        <LinearLayout android:id="@+id/candidateRow" android:layout_width="match_parent" android:layout_height="36dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp">
+                            <androidx.recyclerview.widget.RecyclerView android:id="@+id/rvCandidates" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clipToPadding="false" android:paddingHorizontal="4dp" />
+                            <TextView android:id="@+id/btnExpand" android:layout_width="38dp" android:layout_height="32dp" android:background="@drawable/bg_candidate_item" android:gravity="center" android:text="▾" android:textColor="@color/ime_text_secondary" android:textSize="18sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </FrameLayout>
+
+                <FrameLayout
+                    android:id="@+id/panelHost"
+                    android:layout_width="match_parent"
+                    android:layout_height="284dp">
+
+                    <com.tinyime.android.ui.GboardKeyboardView
+                        android:id="@+id/keyboardView"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent" />
+
+                    <LinearLayout android:id="@+id/expandedPanel" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/ime_bg" android:orientation="vertical" android:padding="6dp" android:visibility="gone">
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingBottom="4dp">
+                            <TextView android:id="@+id/btnFilterAll" android:layout_width="64dp" android:layout_height="28dp" android:background="@drawable/bg_candidate_chip" android:gravity="center" android:text="全部" android:textColor="@color/ime_chip_selected_fg" android:textSize="12sp" android:textStyle="bold" />
+                            <TextView android:id="@+id/btnFilterSingle" android:layout_width="72dp" android:layout_height="28dp" android:layout_marginStart="8dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="仅单字" android:textColor="@color/ime_text_primary" android:textSize="12sp" />
+                            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+                            <TextView android:id="@+id/btnExpandedClose" android:layout_width="72dp" android:layout_height="28dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="返回键盘" android:textColor="@color/ime_text_secondary" android:textSize="12sp" />
+                        </LinearLayout>
+                        <androidx.recyclerview.widget.RecyclerView android:id="@+id/rvExpandedCandidates" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                    </LinearLayout>
+
+                    <LinearLayout android:id="@+id/featureMenuPanel" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/ime_bg" android:orientation="vertical" android:padding="10dp" android:visibility="gone">
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+                            <TextView android:id="@+id/tileResize" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="5dp" android:layout_weight="1" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="↕&#10;调整大小" android:textColor="@color/ime_text_primary" android:textSize="13sp" />
+                            <TextView android:id="@+id/tileOneHand" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="5dp" android:layout_weight="1" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="📱&#10;单手模式" android:textColor="@color/ime_text_primary" android:textSize="13sp" />
+                            <TextView android:id="@+id/tileFloating" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="5dp" android:layout_weight="1" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="❐&#10;悬浮键盘" android:textColor="@color/ime_text_primary" android:textSize="13sp" />
+                        </LinearLayout>
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+                            <TextView android:id="@+id/tileCloudToggle" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="5dp" android:layout_weight="1" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="☁&#10;联网搜词: 开" android:textColor="@color/ime_text_primary" android:textSize="13sp" />
+                            <TextView android:id="@+id/tileTradToggle" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="5dp" android:layout_weight="1" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="繁&#10;简繁切换" android:textColor="@color/ime_text_primary" android:textSize="13sp" />
+                            <TextView android:id="@+id/tileFullSettings" android:layout_width="0dp" android:layout_height="match_parent" android:layout_margin="5dp" android:layout_weight="1" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="⚙&#10;更多设置" android:textColor="@color/ime_text_primary" android:textSize="13sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout android:id="@+id/resizePanel" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/ime_bg" android:gravity="center" android:orientation="vertical" android:padding="12dp" android:visibility="gone">
+                        <TextView android:id="@+id/resizeDragBar" android:layout_width="match_parent" android:layout_height="44dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="≡ 上下拖动此条实时调整键盘高度 ↕" android:textColor="@color/ime_accent_bg" android:textSize="13sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/tvResizeInfo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:text="当前高度: 284 dp" android:textColor="@color/ime_text_primary" android:textSize="15sp" />
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginTop="14dp" android:gravity="center" android:orientation="horizontal">
+                            <TextView android:id="@+id/btnHeightMinus" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="-16" android:textColor="@color/ime_text_primary" android:textSize="15sp" />
+                            <TextView android:id="@+id/btnHeightReset" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="重置" android:textColor="@color/ime_text_primary" android:textSize="14sp" />
+                            <TextView android:id="@+id/btnHeightPlus" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="+16" android:textColor="@color/ime_text_primary" android:textSize="15sp" />
+                            <TextView android:id="@+id/btnResizeDone" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_candidate_chip" android:gravity="center" android:text="完成" android:textColor="@color/ime_chip_selected_fg" android:textSize="14sp" android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout android:id="@+id/clipboardPanel" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/ime_bg" android:orientation="vertical" android:padding="6dp" android:visibility="gone">
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp">
+                            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="剪贴板" android:textColor="@color/ime_text_primary" android:textSize="14sp" android:textStyle="bold" />
+                            <TextView android:id="@+id/btnClipClear" android:layout_width="wrap_content" android:layout_height="28dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:paddingHorizontal="10dp" android:text="清空未置顶" android:textColor="@color/ime_text_secondary" android:textSize="12sp" />
+                            <TextView android:id="@+id/btnClipClose" android:layout_width="wrap_content" android:layout_height="28dp" android:layout_marginStart="6dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:paddingHorizontal="10dp" android:text="返回" android:textColor="@color/ime_text_primary" android:textSize="12sp" />
+                        </LinearLayout>
+                        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+                            <androidx.recyclerview.widget.RecyclerView android:id="@+id/rvClipboard" android:layout_width="match_parent" android:layout_height="match_parent" />
+                            <TextView android:id="@+id/tvClipEmpty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:text="暂无剪贴板记录&#10;复制文字后自动保留在此" android:textColor="@color/ime_text_secondary" android:textSize="13sp" android:visibility="gone" />
+                        </FrameLayout>
+                    </LinearLayout>
+
+                    <LinearLayout android:id="@+id/emojiPanel" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/ime_bg" android:orientation="vertical" android:padding="4dp" android:visibility="gone">
+                        <LinearLayout android:id="@+id/emojiTabRow" android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal" />
+                        <androidx.recyclerview.widget.RecyclerView android:id="@+id/rvEmoji" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp">
+                            <TextView android:id="@+id/btnEmojiBack" android:layout_width="64dp" android:layout_height="30dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="ABC" android:textColor="@color/ime_text_primary" android:textSize="13sp" />
+                            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+                            <TextView android:id="@+id/btnEmojiBackspace" android:layout_width="64dp" android:layout_height="30dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="⌫" android:textColor="@color/ime_text_primary" android:textSize="16sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </FrameLayout>
+
+                <LinearLayout android:id="@+id/floatingDragBar" android:layout_width="match_parent" android:layout_height="28dp" android:background="@color/ime_strip_bg" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="10dp" android:visibility="gone">
+                    <TextView android:id="@+id/tvFloatDragHandle" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="≡ 按住此处拖动悬浮位置" android:textColor="@color/ime_text_secondary" android:textSize="11.5sp" />
+                    <TextView android:id="@+id/btnExitFloat" android:layout_width="wrap_content" android:layout_height="22dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:paddingHorizontal="8dp" android:text="退出悬浮" android:textColor="@color/ime_accent_bg" android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
-        </FrameLayout>
+        </LinearLayout>
 
-        <!-- 5行全键盘区 -->
-        <FrameLayout
+        <com.tinyime.android.ui.KeyPreviewOverlayView
+            android:id="@+id/keyPreviewOverlay"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
-
-            <com.tinyime.android.ui.GboardKeyboardView
-                android:id="@+id/keyboardView"
-                android:layout_width="match_parent"
-                android:layout_height="284dp" />
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/rvExpandedCandidates"
-                android:layout_width="match_parent"
-                android:layout_height="284dp"
-                android:background="@color/ime_bg"
-                android:padding="8dp"
-                android:visibility="gone" />
-        </FrameLayout>
-    </LinearLayout>
-
-    <com.tinyime.android.ui.KeyPreviewOverlayView
-        android:id="@+id/keyPreviewOverlay"
-        android:layout_width="match_parent"
-        android:layout_height="346dp" />
+            android:layout_height="346dp" />
+    </FrameLayout>
 </FrameLayout>

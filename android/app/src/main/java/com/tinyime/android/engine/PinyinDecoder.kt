@@ -2,11 +2,16 @@ package com.tinyime.android.engine
 
 import android.content.Context
 
-data class ScoredCandidate(val text: String, val statScore: Float)
+data class ScoredCandidate(
+    val text: String,
+    val statScore: Float,
+    val consumedLen: Int,
+    val isUserExact: Boolean = false
+)
 
 /**
- * Thread-safe offline Pinyin & English decoder with immutable asset snapshots,
- * synchronized decode LRU cache, Viterbi beam search, prefix completion, and typo fallback.
+ * Thread-safe offline Pinyin & English decoder supporting segmented multi-step single-char picking,
+ * boosted personal words, prefix sub-words, uncapped single characters, and typo fallback.
  */
 class PinyinDecoder(private val userDb: UserLexiconDb) {
 
@@ -57,14 +62,15 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
     fun decodeEnglish(raw: String, topK: Int = 12): List<ScoredCandidate> {
         val snap = data
         val q = raw.lowercase().trim()
+        val len = raw.length
         if (q.isEmpty()) return emptyList()
-        if (q.length == 1) return listOf(ScoredCandidate(raw, 5.0f))
+        if (q.length == 1) return listOf(ScoredCandidate(raw, 5.0f, len))
         val hits = snap.enBuckets[q.substring(0, 2)]?.filter { it.first.startsWith(q) }
             ?.sortedByDescending { (w, sc) -> sc + if (w == q) 3.0f else 0f }
             ?.take(topK)
-            ?.map { ScoredCandidate(it.first, it.second) }
+            ?.map { ScoredCandidate(it.first, it.second, len) }
             .orEmpty()
-        return if (hits.any { it.text == raw }) hits else listOf(ScoredCandidate(raw, 1.0f)) + hits
+        return if (hits.any { it.text == raw }) hits else listOf(ScoredCandidate(raw, 1.0f, len)) + hits
     }
 
     private fun prune(nodes: List<DpNode>, beam: Int): List<DpNode> {
@@ -121,18 +127,75 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
             }
         }
 
-        val finalList = prune(dp[n], beam).map { ScoredCandidate(it.text, it.score) }.toMutableList()
-        val result: List<ScoredCandidate> = if (finalList.isEmpty()) {
-            val prefixHits = completePartialTail(s, dp, beam, snap)
-            if (prefixHits.isNotEmpty()) prefixHits
-            else tryNeighborFix(s, includeUserDict, snap).ifEmpty { listOf(ScoredCandidate(s, -20f)) }
-        } else {
-            val enSc = snap.enExact[s]
-            if (enSc != null && enSc >= 3.8f) finalList.add(minOf(3, finalList.size), ScoredCandidate(s, enSc))
-            finalList
+        val out = ArrayList<ScoredCandidate>(64)
+        val seen = HashSet<String>(96)
+        if (includeUserDict) {
+            for ((w, sc) in userDb.getBoostCandidates(s)) {
+                if (seen.add(w)) out.add(ScoredCandidate(w, sc + 50f, n, isUserExact = true))
+            }
         }
-        synchronized(cacheLock) { decodeCache[cacheKey] = result }
-        return result
+
+        val fullDp = prune(dp[n], beam)
+        if (fullDp.isNotEmpty()) {
+            for (node in fullDp.take(10)) {
+                if (seen.add(node.text)) out.add(ScoredCandidate(node.text, node.score, n))
+            }
+            val enSc = snap.enExact[s]
+            if (enSc != null && enSc >= 3.8f && seen.add(s)) {
+                out.add(minOf(3, out.size), ScoredCandidate(s, enSc, n))
+            }
+        } else {
+            val fallbackHits = completePartialTail(s, dp, 8, snap).ifEmpty { tryNeighborFix(s, includeUserDict, snap) }
+            for (cand in fallbackHits) if (seen.add(cand.text)) out.add(cand)
+        }
+
+        appendPrefixAndSingleChars(s, n, includeUserDict, snap, out, seen)
+        if (out.isEmpty()) out.add(ScoredCandidate(s, -20f, n))
+
+        synchronized(cacheLock) { decodeCache[cacheKey] = out }
+        return out
+    }
+
+    private fun appendPrefixAndSingleChars(
+        s: String,
+        n: Int,
+        includeUserDict: Boolean,
+        snap: LexiconData,
+        out: MutableList<ScoredCandidate>,
+        seen: MutableSet<String>
+    ) {
+        if (n >= 4) {
+            for (len in minOf(n - 1, 12) downTo 2) {
+                val sub = s.substring(0, len)
+                var added = 0
+                if (includeUserDict) {
+                    for ((w, sc) in userDb.getBoostCandidates(sub)) {
+                        if (w.length >= 2 && seen.add(w)) {
+                            out.add(ScoredCandidate(w, sc, len))
+                            if (++added >= 4) break
+                        }
+                    }
+                }
+                if (added < 4) {
+                    for ((w, sc) in snap.zhLexicon[sub].orEmpty()) {
+                        if (w.length >= 2 && seen.add(w)) {
+                            out.add(ScoredCandidate(w, sc, len))
+                            if (++added >= 4) break
+                        }
+                    }
+                }
+            }
+        }
+        val firstLen = (minOf(n, 6) downTo 1).firstOrNull { snap.singleCharLexicon.containsKey(s.substring(0, it)) }
+        if (firstLen != null) {
+            val firstHits = snap.singleCharLexicon[s.substring(0, firstLen)].orEmpty()
+            for ((ch, sc) in firstHits) if (seen.add(ch)) out.add(ScoredCandidate(ch, sc, firstLen))
+            if (firstLen >= 3) {
+                val altLen = firstLen - 1
+                val altHits = snap.singleCharLexicon[s.substring(0, altLen)].orEmpty().take(24)
+                for ((ch, sc) in altHits) if (seen.add(ch)) out.add(ScoredCandidate(ch, sc - 1.5f, altLen))
+            }
+        }
     }
 
     private fun completePartialTail(
@@ -153,9 +216,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
             val prefixNodes = prune(dp[split], 4)
             val combined = ArrayList<ScoredCandidate>(16)
             for (pn in prefixNodes) {
-                for ((_, w, sc) in tailMatches) {
-                    combined.add(ScoredCandidate(pn.text + w, pn.score + sc - 1.0f))
-                }
+                for ((_, w, sc) in tailMatches) combined.add(ScoredCandidate(pn.text + w, pn.score + sc - 1.0f, n))
             }
             return combined.distinctBy { it.text }.sortedByDescending { it.statScore }.take(beam)
         }
@@ -177,10 +238,10 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
             for (alt in neighbors[orig].orEmpty()) {
                 chars[idx] = alt
                 val hits = snap.zhLexicon[String(chars)]
-                if (!hits.isNullOrEmpty()) return hits.take(5).map { ScoredCandidate(it.first, it.second - 2.0f) }
+                if (!hits.isNullOrEmpty()) return hits.take(5).map { ScoredCandidate(it.first, it.second - 2.0f, s.length) }
             }
             chars[idx] = orig
         }
-        return if (includeUserDict) userDb.getBoostCandidates(s).take(3).map { ScoredCandidate(it.first, it.second) } else emptyList()
+        return if (includeUserDict) userDb.getBoostCandidates(s).take(3).map { ScoredCandidate(it.first, it.second, s.length) } else emptyList()
     }
 }

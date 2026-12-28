@@ -30,7 +30,7 @@ class CandidateAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val item = items[position]
         val ctx = holder.tv.context
-        holder.tv.text = item.display
+        holder.tv.text = if (item.isCloud) "☁ ${item.display}" else item.display
         if (position == 0) {
             holder.tv.setBackgroundResource(R.drawable.bg_candidate_chip)
             holder.tv.setTextColor(ContextCompat.getColor(ctx, R.color.ime_chip_selected_fg))

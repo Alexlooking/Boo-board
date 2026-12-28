@@ -15,7 +15,14 @@ import kotlin.system.measureTimeMillis
 
 enum class InputLangMode { ZH_HANS, ZH_HANT, EN }
 
-data class CandidateItem(val display: String, val canonical: String, val statScore: Float)
+data class CandidateItem(
+    val display: String,
+    val canonical: String,
+    val statScore: Float,
+    val consumedLen: Int,
+    val isUserExact: Boolean = false,
+    val isCloud: Boolean = false
+)
 
 data class EngineMetrics(
     val assetsLoaded: Boolean,
@@ -34,6 +41,10 @@ data class EngineMetrics(
     val nnP95Ms: Double,
     val nnTimeoutCount: Int,
     val nnSkipCount: Int,
+    val cloudHits: Int,
+    val cloudFails: Int,
+    val lastCloudProvider: String,
+    val lastCloudError: String,
     val maxTouchMs: Double,
     val rssMb: Double,
     val lastError: String
@@ -41,20 +52,21 @@ data class EngineMetrics(
 
 /**
  * Coordinates single-flight initialization, fast statistical recall, single-threaded 12.6M ONNX
- * neural rescoring (with timeout fallback), OpenCC s2tw conversion, and L1 user adaptation.
+ * neural rescoring, cloud Pinyin fallback search, OpenCC s2tw conversion, and L1 user adaptation.
  */
 class ImeEngine(context: Context) {
     private val appContext = context.applicationContext
     private val initMutex = Mutex()
     private val openCcMutex = Mutex()
     private val nnDispatcher = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "tinyime-nn").apply { isDaemon = true }
+        Thread(r, "booboard-nn").apply { isDaemon = true }
     }.asCoroutineDispatcher()
 
     val userDb = UserLexiconDb(appContext)
     val decoder = PinyinDecoder(userDb)
     val scorer = OnnxNeuralScorer()
     val openCc = OpenCcConverter()
+    val cloudClient = CloudPinyinClient()
 
     private val fastLatencyWindow = ArrayList<Double>(64)
     private val nnLatencyWindow = ArrayList<Double>(64)
@@ -125,11 +137,11 @@ class ImeEngine(context: Context) {
         }.onFailure { err ->
             lastError = "Decode: ${err.javaClass.simpleName}: ${err.message}"
             TinyLog.e("Engine", "decodeFast error", err)
-        }.getOrElse { listOf(ScoredCandidate(raw, -20f)) }
+        }.getOrElse { listOf(ScoredCandidate(raw, -20f, raw.length)) }
 
         val out = rawCands.map { cand ->
             val disp = if (mode == InputLangMode.ZH_HANT) openCc.convert(cand.text) else cand.text
-            CandidateItem(display = disp, canonical = cand.text, statScore = cand.statScore)
+            CandidateItem(disp, cand.text, cand.statScore, cand.consumedLen, cand.isUserExact, isCloud = false)
         }
         recordWindow(fastLatencyWindow, (System.nanoTime() - t0) / 1_000_000.0)
         return out
@@ -145,9 +157,14 @@ class ImeEngine(context: Context) {
         timeoutMs: Long = 160L
     ): List<CandidateItem>? {
         if (!enableNeural || isSecure || mode == InputLangMode.EN || !scorer.isReady) return null
-        if (fastCands.size <= 1 || rawPinyin.length < 4) return null
+        if (rawPinyin.length < 4) return null
 
-        val topSlice = fastCands.take(4)
+        val pinned = fastCands.filter { it.isUserExact || it.isCloud }
+        val fullNonPinned = fastCands.filter { !it.isUserExact && !it.isCloud && it.consumedLen == rawPinyin.length }
+        val tailPartial = fastCands.filter { !it.isUserExact && !it.isCloud && it.consumedLen != rawPinyin.length }
+        if (fullNonPinned.size <= 1) return null
+
+        val topSlice = fullNonPinned.take(4)
         var skippedBusy = false
         val rerankedTop = withTimeoutOrNull(timeoutMs) {
             withContext(nnDispatcher) {
@@ -178,14 +195,30 @@ class ImeEngine(context: Context) {
 
         val seen = HashSet<String>(fastCands.size * 2)
         val merged = ArrayList<CandidateItem>(fastCands.size)
+        for (item in pinned) if (seen.add(item.display)) merged.add(item)
         for (item in rerankedTop) if (seen.add(item.display)) merged.add(item)
-        for (item in fastCands) if (seen.add(item.display)) merged.add(item)
+        for (item in fullNonPinned) if (seen.add(item.display)) merged.add(item)
+        for (item in tailPartial) if (seen.add(item.display)) merged.add(item)
         return merged
     }
 
-    fun recordCommit(pinyin: String, canonicalWord: String, isSecure: Boolean) {
+    suspend fun fetchCloudAsync(
+        rawPinyin: String,
+        mode: InputLangMode,
+        isSecure: Boolean,
+        enableCloud: Boolean
+    ): List<CandidateItem> {
+        if (!enableCloud || isSecure || mode == InputLangMode.EN || rawPinyin.length < 2) return emptyList()
+        val words = withContext(Dispatchers.IO) { cloudClient.query(rawPinyin) }
+        return words.mapIndexed { idx, w ->
+            val disp = if (mode == InputLangMode.ZH_HANT) openCc.convert(w) else w
+            CandidateItem(disp, w, 20f - idx * 0.1f, rawPinyin.length, isUserExact = false, isCloud = true)
+        }
+    }
+
+    fun recordCommit(pinyin: String, canonicalWord: String, isSecure: Boolean, boostWeight: Int = 1) {
         if (!isSecure) {
-            userDb.recordCommit(pinyin, canonicalWord)
+            userDb.recordCommit(pinyin, canonicalWord, boostWeight)
             decoder.invalidateCache()
         }
     }
@@ -217,7 +250,6 @@ class ImeEngine(context: Context) {
         val (nnAvg, nnP95) = statsOf(nnLatencyWindow)
         val errors = listOf(lastError, decoder.loadError, openCc.loadError, scorer.lastError)
             .filter { it.isNotBlank() }
-        val errMsg = errors.joinToString("\n").ifEmpty { "无" }
         return EngineMetrics(
             assetsLoaded = decoder.assetsLoaded,
             neuralReady = scorer.isReady,
@@ -235,9 +267,13 @@ class ImeEngine(context: Context) {
             nnP95Ms = nnP95,
             nnTimeoutCount = nnTimeoutCount.get(),
             nnSkipCount = nnSkipCount.get(),
+            cloudHits = cloudClient.hitCount,
+            cloudFails = cloudClient.failCount,
+            lastCloudProvider = cloudClient.lastProvider,
+            lastCloudError = cloudClient.lastError,
             maxTouchMs = maxTouchMs,
             rssMb = readRssMb(),
-            lastError = errMsg
+            lastError = errors.joinToString("\n").ifEmpty { "无" }
         )
     }
 

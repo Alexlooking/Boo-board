@@ -84,6 +84,14 @@
                 android:textColor="@color/ime_text_primary" />
 
             <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchCloudSearch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="自动联网搜索生僻词/热词（仅发纯拼音，密码框禁用）"
+                android:textColor="@color/ime_text_primary" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switchTradDefault"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -106,6 +114,22 @@
                 android:checked="true"
                 android:text="按键放大气泡预览"
                 android:textColor="@color/ime_text_primary" />
+
+            <TextView
+                android:id="@+id/tvKbHeightLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="键盘高度: 284 dp"
+                android:textColor="@color/ime_text_primary"
+                android:textSize="13.5sp" />
+
+            <SeekBar
+                android:id="@+id/seekKbHeight"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:max="140" />
 
             <Button
                 android:id="@+id/btnClearUserDict"

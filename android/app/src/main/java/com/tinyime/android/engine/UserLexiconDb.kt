@@ -67,17 +67,17 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         val entries = cache[pinyin] ?: return emptyList()
         return entries.values.map { e ->
             val ageDays = ((nowMs - e.lastTs).coerceAtLeast(0L)) / 86_400_000.0
-            val score = (2.2 * ln(1.0 + e.freq) * exp(-0.03 * ageDays)).toFloat()
+            val score = (3.2 * ln(1.0 + e.freq) * exp(-0.02 * ageDays)).toFloat()
             e.word to score
         }.sortedByDescending { it.second }
     }
 
-    fun recordCommit(pinyin: String, word: String) {
+    fun recordCommit(pinyin: String, word: String, boostWeight: Int = 1) {
         if (pinyin.isBlank() || word.isBlank()) return
         val now = System.currentTimeMillis()
         val bucket = cache.getOrPut(pinyin) { ConcurrentHashMap() }
         val prev = bucket[word]
-        val nextFreq = (prev?.freq ?: 0) + 1
+        val nextFreq = (prev?.freq ?: 0) + boostWeight.coerceAtLeast(1)
         bucket[word] = UserWordEntry(pinyin, word, nextFreq, now)
         if (prev == null) totalEntries++
 
