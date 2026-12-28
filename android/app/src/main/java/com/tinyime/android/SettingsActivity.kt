@@ -1,9 +1,11 @@
 package com.tinyime.android
 
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
@@ -52,6 +54,17 @@ class SettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         TinyLog.init(this)
         setContentView(R.layout.activity_settings)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setTaskDescription(
+                ActivityManager.TaskDescription.Builder()
+                    .setLabel(getString(R.string.app_name))
+                    .setIcon(R.mipmap.ic_launcher)
+                    .build()
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
+            setTaskDescription(ActivityManager.TaskDescription(getString(R.string.app_name), R.mipmap.ic_launcher))
+        }
 
         engine = ImeEngine.getInstance(this)
         val prefs = getSharedPreferences("tinyime_prefs", MODE_PRIVATE)

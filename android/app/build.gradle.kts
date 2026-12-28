@@ -11,8 +11,8 @@ android {
         applicationId = "com.booboard.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.5.3-booboard"
+        versionCode = 11
+        versionName = "0.5.4-booboard"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
