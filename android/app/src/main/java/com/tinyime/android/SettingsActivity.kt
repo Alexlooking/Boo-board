@@ -2,7 +2,6 @@ package com.tinyime.android
 
 import android.app.ActivityManager
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -15,6 +14,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.tinyime.android.engine.EngineMetrics
@@ -48,6 +48,12 @@ class SettingsActivity : AppCompatActivity() {
         ActivityResultContracts.CreateDocument("text/tab-separated-values")
     ) { uri: Uri? ->
         if (uri != null) exportUserDict(uri)
+    }
+
+    private val exportLogMdLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri: Uri? ->
+        if (uri != null) writeMarkdownLogToUri(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -117,8 +123,10 @@ class SettingsActivity : AppCompatActivity() {
                 refreshDiagnosticsOnce()
             }
         }
-        findViewById<Button>(R.id.btnCopyLog).setOnClickListener { copyFullDiagnostics() }
-        findViewById<Button>(R.id.btnShareLog).setOnClickListener { shareFullDiagnostics() }
+        findViewById<Button>(R.id.btnExportLogMd).setOnClickListener {
+            exportLogMdLauncher.launch(TinyLog.suggestedMarkdownFileName())
+        }
+        findViewById<Button>(R.id.btnShareLogMd).setOnClickListener { shareMarkdownLogFile() }
         findViewById<Button>(R.id.btnClearLog).setOnClickListener {
             TinyLog.clearAll(this)
             Toast.makeText(this, "已清空日志与崩溃记录", Toast.LENGTH_SHORT).show()
@@ -173,30 +181,46 @@ class SettingsActivity : AppCompatActivity() {
         if (triple.second != lastRenderedLog) { lastRenderedLog = triple.second; tvLogPreview.text = triple.second }
     }
 
-    private fun copyFullDiagnostics() {
+    private fun writeMarkdownLogToUri(uri: Uri) {
         lifecycleScope.launch {
-            val report = buildReportOnIo()
-            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("Boo-board Diagnostic Report", report))
-            Toast.makeText(this@SettingsActivity, "完整诊断与崩溃日志已复制到剪贴板", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun shareFullDiagnostics() {
-        lifecycleScope.launch {
-            val report = buildReportOnIo()
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Boo-board Diagnostic Log")
-                putExtra(Intent.EXTRA_TEXT, report)
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val md = buildMarkdownOnIo()
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(md.toByteArray(Charsets.UTF_8))
+                    } ?: error("无法打开目标文件")
+                }
             }
-            startActivity(Intent.createChooser(send, "分享 Boo-board 诊断日志"))
+            val msg = res.fold(
+                onSuccess = { "已导出 Markdown 诊断报告 (.md)" },
+                onFailure = { "导出失败: ${it.message}" }
+            )
+            Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
         }
     }
 
-    private suspend fun buildReportOnIo(): String = withContext(Dispatchers.IO) {
+    private fun shareMarkdownLogFile() {
+        lifecycleScope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                val md = buildMarkdownOnIo()
+                val file = TinyLog.writeMarkdownCacheFile(this@SettingsActivity, md)
+                FileProvider.getUriForFile(this@SettingsActivity, "$packageName.fileprovider", file)
+            }
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/markdown"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, uri.lastPathSegment ?: "booboard_log.md")
+                clipData = ClipData.newRawUri("Boo-board Log", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching { startActivity(Intent.createChooser(send, "分享 Boo-board 诊断日志 (.md)")) }
+                .onFailure { Toast.makeText(this@SettingsActivity, "未找到可接收 .md 文件的应用", Toast.LENGTH_SHORT).show() }
+        }
+    }
+
+    private fun buildMarkdownOnIo(): String {
         val m = engine.getMetrics()
-        TinyLog.buildFullReport(this@SettingsActivity, formatStatusText(m, TinyLog.readLastCrash(this@SettingsActivity)))
+        return TinyLog.buildMarkdownReport(this@SettingsActivity, formatStatusText(m, TinyLog.readLastCrash(this@SettingsActivity)))
     }
 
     private fun formatStatusText(m: EngineMetrics, crash: String): String = buildString {

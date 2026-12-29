@@ -25,6 +25,7 @@ object TinyLog {
     private val ring = ArrayDeque<String>(MAX_RING_LINES + 4)
     private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private val fullTimeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    private val fileTimeFmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
     private val crashHookInstalled = AtomicBoolean(false)
     private val ioExec = Executors.newSingleThreadExecutor { r ->
         Thread(r, "tinyime-log").apply { isDaemon = true }
@@ -156,6 +157,49 @@ object TinyLog {
         }
         appendLine("--- Recent Log (last 120 lines) ---")
         appendLine(readRecentLines(context, 120).ifEmpty { "(empty)" })
+    }
+
+    fun suggestedMarkdownFileName(): String = synchronized(lock) {
+        "booboard_log_${fileTimeFmt.format(Date())}.md"
+    }
+
+    fun buildMarkdownReport(context: Context, metricsSummary: String): String = buildString {
+        val now = synchronized(lock) { fullTimeFmt.format(Date()) }
+        appendLine("# Boo-board 诊断报告")
+        appendLine()
+        appendLine("- **生成时间**：`$now`")
+        appendLine("- **应用版本**：`${getVersionString(context)}`")
+        appendLine("- **设备信息**：`${Build.MANUFACTURER} ${Build.MODEL} (SDK ${Build.VERSION.SDK_INT}, ABI=${Build.SUPPORTED_ABIS.joinToString(",")})`")
+        appendLine()
+        appendLine("## 运行指标")
+        appendLine()
+        appendLine("```text")
+        appendLine(metricsSummary.trim())
+        appendLine("```")
+        val crash = readLastCrash(context)
+        if (crash.isNotEmpty()) {
+            appendLine()
+            appendLine("## 最近崩溃记录")
+            appendLine()
+            appendLine("```text")
+            appendLine(crash)
+            appendLine("```")
+        }
+        appendLine()
+        appendLine("## 最近运行日志（最多 200 行）")
+        appendLine()
+        appendLine("```text")
+        appendLine(readRecentLines(context, 200).ifEmpty { "(empty)" })
+        appendLine("```")
+    }
+
+    fun writeMarkdownCacheFile(context: Context, markdown: String): File {
+        val dir = File(context.cacheDir, "logs").apply { mkdirs() }
+        dir.listFiles()?.filter { it.name.startsWith("booboard_log_") && it.name.endsWith(".md") }
+            ?.forEach { it.delete() }
+        val out = File(dir, suggestedMarkdownFileName())
+        out.writeText(markdown, Charsets.UTF_8)
+        return out
     }
 
     fun clearAll(context: Context) {

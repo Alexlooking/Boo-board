@@ -13,11 +13,12 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.tinyime.android.R
 import com.tinyime.android.SmallWindowDetector
+import com.tinyime.android.TinyLog
 import kotlin.math.abs
 
 /**
- * Coordinates docked, one-handed, and auto-small-window floating geometry,
- * aspect-locked proportional scaling, smart landscape placement, and compact toolbars.
+ * Coordinates docked, one-handed, and auto-small-window floating geometry using
+ * explicit root sizing, GPU translationX/Y for smooth dragging, and aspect-locked scaling.
  */
 class FloatingLayoutHelper(
     root: View,
@@ -65,51 +66,62 @@ class FloatingLayoutHelper(
     private var floatScale = 1.0f
     private var curFloatX = -1; private var curFloatY = -1
     private var lastIsLand = false; private var lastBaseW = 1; private var lastBaseKbH = 1
+    private var lastFw = 0; private var lastCardH = 0; private var lastTabH = 0
+    private var lastClampW = 0; private var lastClampH = 0
     private var lastEditorCenterX = -1f; private var lastFloatingApplied = false
     private val lastComputedFloatCardRect = Rect()
 
-    fun effectiveMode(): LayoutMode =
-        if (autoSmallWindowFloating && !manualExitAutoFloat) LayoutMode.FLOATING else savedUserMode
+    init {
+        imeRoot.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (!isFloating() || lastFw <= 0 || lastCardH <= 0) return@addOnLayoutChangeListener
+            val rw = imeRoot.width; val rh = imeRoot.height
+            if (rw <= lastFw || rh <= lastCardH || (rw == lastClampW && rh == lastClampH)) return@addOnLayoutChangeListener
+            lastClampW = rw; lastClampH = rh
+            curFloatX = clampX(curFloatX, rw, lastFw)
+            curFloatY = clampY(curFloatY, rh, lastCardH, lastIsLand)
+            if (userPositionedFloat) saveFloatPos(lastIsLand, curFloatX, curFloatY)
+            applyCardTranslation()
+            imeRoot.post { onLayoutChanged() }
+        }
+    }
 
+    fun effectiveMode(): LayoutMode = if (autoSmallWindowFloating && !manualExitAutoFloat) LayoutMode.FLOATING else savedUserMode
     fun isFloating(): Boolean = effectiveMode() == LayoutMode.FLOATING
-
     fun composingTabHeightPx(): Int = dp(if (isFloating()) 24f else 26f)
-
     fun setupDragAndResize(resizeDragBar: View, cornerHandle: View) =
         FloatingTouchBinder.bind(this, floatingTopBar, tvFloatDragHandle, cornerHandle, resizeDragBar)
 
     override fun beginFloatingDrag(): Pair<Int, Int> { userPositionedFloat = true; return curFloatX to curFloatY }
-    override fun moveFloatingTo(x: Int, y: Int) { curFloatX = x; curFloatY = y; applyGeometry(false) }
-    override fun finishFloatingDrag() { saveFloatPos(lastIsLand, curFloatX, curFloatY); applyGeometry(true) }
+    override fun finishFloatingDrag() { saveFloatPos(lastIsLand, curFloatX, curFloatY); imeRoot.post { onLayoutChanged() } }
     override fun beginCornerScale(): Float { userPositionedFloat = true; return floatScale }
     override fun previewCornerScale(newScale: Float) { floatScale = newScale; applyGeometry(false) }
-    override fun finishCornerScale() {
-        prefs.edit().putFloat("float_scale", floatScale).apply()
-        saveFloatPos(lastIsLand, curFloatX, curFloatY); applyGeometry(true)
-    }
-    override fun previewResizeBar(floating: Boolean, newScale: Float, newHeightDp: Int) {
-        if (floating) floatScale = newScale else kbHeightDp = newHeightDp; applyGeometry(false)
-    }
-    override fun finishResizeBar() {
-        prefs.edit().putFloat("float_scale", floatScale).putInt("kb_height_dp", kbHeightDp).apply(); applyGeometry(true)
+    override fun finishCornerScale() { prefs.edit().putFloat("float_scale", floatScale).apply(); saveFloatPos(lastIsLand, curFloatX, curFloatY); applyGeometry(true) }
+    override fun previewResizeBar(floating: Boolean, newScale: Float, newHeightDp: Int) { if (floating) floatScale = newScale else kbHeightDp = newHeightDp; applyGeometry(false) }
+    override fun finishResizeBar() { prefs.edit().putFloat("float_scale", floatScale).putInt("kb_height_dp", kbHeightDp).apply(); applyGeometry(true) }
+
+    override fun moveFloatingTo(x: Int, y: Int) {
+        if (lastFw <= 0 || lastCardH <= 0) return
+        val cw = imeRoot.width.takeIf { it > lastFw } ?: lastClampW
+        val ch = imeRoot.height.takeIf { it > lastCardH } ?: lastClampH
+        curFloatX = clampX(x, cw, lastFw)
+        curFloatY = clampY(y, ch, lastCardH, lastIsLand)
+        applyCardTranslation()
     }
 
     fun reloadFromPrefs(applyNow: Boolean = true) {
         kbHeightDp = prefs.getInt("kb_height_dp", 284).coerceIn(220, 360)
         floatScale = prefs.getFloat("float_scale", 1.0f).coerceIn(0.72f, 1.38f)
-        savedUserMode = runCatching {
-            LayoutMode.valueOf(prefs.getString("kb_mode", LayoutMode.NORMAL.name) ?: LayoutMode.NORMAL.name)
-        }.getOrDefault(LayoutMode.NORMAL)
-        val (w, h) = resolveWindowBounds(isFloating())
-        lastIsLand = w > h; readSavedFloatPos(lastIsLand)
+        savedUserMode = runCatching { LayoutMode.valueOf(prefs.getString("kb_mode", LayoutMode.NORMAL.name) ?: LayoutMode.NORMAL.name) }.getOrDefault(LayoutMode.NORMAL)
+        val (dw, dh) = SmallWindowDetector.getDisplaySize(context)
+        lastIsLand = dw > dh; readSavedFloatPos(lastIsLand)
         if (applyNow) applyGeometry(notifyInsets = false)
     }
 
     fun onInputStart(isSmallWindow: Boolean, editorCenterX: Float, resetManualExit: Boolean) {
         if (resetManualExit) manualExitAutoFloat = false
         lastEditorCenterX = editorCenterX; autoSmallWindowFloating = isSmallWindow
-        val (w, h) = resolveWindowBounds(isFloating())
-        val isLand = w > h
+        val (dw, dh) = SmallWindowDetector.getDisplaySize(context)
+        val isLand = dw > dh
         if (isLand != lastIsLand || resetManualExit) { lastIsLand = isLand; readSavedFloatPos(isLand) }
         applyGeometry(notifyInsets = true)
     }
@@ -125,26 +137,19 @@ class FloatingLayoutHelper(
     }
 
     fun onDisplayConfigChanged() {
-        val (w, h) = resolveWindowBounds(isFloating())
-        lastIsLand = w > h; readSavedFloatPos(lastIsLand); applyGeometry(notifyInsets = true)
+        val (dw, dh) = SmallWindowDetector.getDisplaySize(context)
+        lastIsLand = dw > dh; readSavedFloatPos(lastIsLand); applyGeometry(notifyInsets = true)
     }
 
     fun setManualMode(mode: LayoutMode) {
-        if (mode == LayoutMode.NORMAL) {
-            if (autoSmallWindowFloating) manualExitAutoFloat = true
-            savedUserMode = LayoutMode.NORMAL
-        } else { manualExitAutoFloat = false; savedUserMode = mode }
+        if (mode == LayoutMode.NORMAL) { if (autoSmallWindowFloating) manualExitAutoFloat = true; savedUserMode = LayoutMode.NORMAL }
+        else { manualExitAutoFloat = false; savedUserMode = mode }
         prefs.edit().putString("kb_mode", savedUserMode.name).apply(); applyGeometry(notifyInsets = true)
     }
 
     fun adjustSize(step: Int) {
-        if (isFloating()) {
-            floatScale = (floatScale + step * 0.08f).coerceIn(0.72f, 1.38f)
-            prefs.edit().putFloat("float_scale", floatScale).apply()
-        } else {
-            kbHeightDp = (kbHeightDp + step * 16).coerceIn(220, 360)
-            prefs.edit().putInt("kb_height_dp", kbHeightDp).apply()
-        }
+        if (isFloating()) { floatScale = (floatScale + step * 0.08f).coerceIn(0.72f, 1.38f); prefs.edit().putFloat("float_scale", floatScale).apply() }
+        else { kbHeightDp = (kbHeightDp + step * 16).coerceIn(220, 360); prefs.edit().putInt("kb_height_dp", kbHeightDp).apply() }
         applyGeometry(notifyInsets = true)
     }
 
@@ -158,31 +163,30 @@ class FloatingLayoutHelper(
         if (!isFloating()) return false
         if (cardBodyRow.width > 0 && cardBodyRow.height > 0) {
             val loc = IntArray(2); cardBodyRow.getLocationInWindow(loc)
-            outRect.set(loc[0], loc[1], loc[0] + cardBodyRow.width, loc[1] + cardBodyRow.height)
-            return true
+            outRect.set(loc[0], loc[1], loc[0] + cardBodyRow.width, loc[1] + cardBodyRow.height); return true
         }
         return if (!lastComputedFloatCardRect.isEmpty) { outRect.set(lastComputedFloatCardRect); true } else false
     }
 
     fun applyGeometry(notifyInsets: Boolean = true) {
         val floating = isFloating()
-        val (winW, winH) = resolveWindowBounds(floating)
-        val isLand = winW > winH; lastIsLand = isLand
+        val (dw, dh) = SmallWindowDetector.getDisplaySize(context)
+        val isLand = dw > dh; lastIsLand = isLand
         val transitioning = floating != lastFloatingApplied; lastFloatingApplied = floating
         imeRoot.setBackgroundColor(Color.TRANSPARENT); imeCard.setBackgroundColor(Color.TRANSPARENT)
-        val newW = if (floating) applyFloatingGeometry(winW, winH, isLand) else applyDockedGeometry(winW, winH, isLand)
+        val newW = if (floating) applyFloatingGeometry(dw, dh, isLand, transitioning) else applyDockedGeometry(dw, dh, isLand)
         if (newW != panelWidthPx) { panelWidthPx = newW; onPanelWidthChanged(newW) }
         imeRoot.requestLayout()
         if (notifyInsets || transitioning) imeRoot.post { onLayoutChanged() }
     }
 
-    private fun applyFloatingGeometry(winW: Int, winH: Int, isLand: Boolean): Int {
-        val baseW = if (isLand) minOf(dp(332f), (winW * 0.46f).toInt()) else minOf(dp(320f), (winW * 0.84f).toInt())
-        val baseKbH = if (isLand) minOf(dp(190f), (winH * 0.52f).toInt()) else dp(216f)
+    private fun applyFloatingGeometry(dw: Int, dh: Int, isLand: Boolean, logNow: Boolean): Int {
+        val baseW = if (isLand) minOf(dp(332f), (dw * 0.46f).toInt()) else minOf(dp(320f), (dw * 0.84f).toInt())
+        val baseKbH = if (isLand) minOf(dp(190f), (dh * 0.52f).toInt()) else dp(216f)
         lastBaseW = baseW.coerceAtLeast(1); lastBaseKbH = baseKbH.coerceAtLeast(1)
 
-        val minW = dp(236f); val maxW = (winW * if (isLand) 0.66f else 0.94f).toInt().coerceAtLeast(minW)
-        val minKbH = dp(138f); val maxKbH = (winH * if (isLand) 0.64f else 0.56f).toInt().coerceAtLeast(minKbH)
+        val minW = dp(236f); val maxW = (dw * if (isLand) 0.66f else 0.94f).toInt().coerceAtLeast(minW)
+        val minKbH = dp(138f); val maxKbH = (dh * if (isLand) 0.64f else 0.56f).toInt().coerceAtLeast(minKbH)
         var fw = (baseW * floatScale).toInt().coerceIn(minW, maxW)
         var kbH = (baseKbH * floatScale).toInt().coerceIn(minKbH, maxKbH)
         val s = minOf(fw.toFloat() / lastBaseW, kbH.toFloat() / lastBaseKbH)
@@ -191,60 +195,61 @@ class FloatingLayoutHelper(
         val stripH = (dp(44f) * s.coerceIn(0.78f, 1.15f)).toInt().coerceIn(dp(34f), dp(52f))
         val topPillH = dp(18f); val bottomH = dp(32f); val tabH = dp(24f)
         var cardH = tabH + topPillH + stripH + kbH + bottomH
-        val maxCardH = (winH * 0.88f).toInt().coerceAtLeast(dp(220f))
+        val maxCardH = (dh * 0.88f).toInt().coerceAtLeast(dp(220f))
         if (cardH > maxCardH) {
             val availKb = (maxCardH - tabH - topPillH - stripH - bottomH).coerceAtLeast(minKbH)
             fw = (fw * availKb.toFloat() / kbH.coerceAtLeast(1)).toInt().coerceIn(minW, maxW)
             kbH = availKb; cardH = tabH + topPillH + stripH + kbH + bottomH
         }
-        val margin = dp(4f); val botMargin = dp(if (isLand) 18f else 28f)
+        lastFw = fw; lastCardH = cardH; lastTabH = tabH
+        val clampW = imeRoot.width.takeIf { it >= dw * 0.72f && it > fw } ?: dw
+        val clampH = imeRoot.height.takeIf { it >= dh * 0.72f && it > cardH } ?: dh
+        lastClampW = clampW; lastClampH = clampH
+
         if (!userPositionedFloat) {
             val targetCx = when {
-                isLand && lastEditorCenterX >= 0f && lastEditorCenterX < winW * 0.45f -> winW * 0.58f
-                isLand && lastEditorCenterX > winW * 0.55f -> winW * 0.42f
-                else -> winW * 0.50f
+                isLand && lastEditorCenterX >= 0f && lastEditorCenterX < dw * 0.45f -> dw * 0.58f
+                isLand && lastEditorCenterX > dw * 0.55f -> dw * 0.42f
+                else -> dw * 0.50f
             }
             curFloatX = (targetCx - fw / 2f).toInt()
-            curFloatY = if (isLand) ((winH - cardH) / 2 + dp(8f)) else (winH - cardH - dp(68f))
+            curFloatY = if (isLand) ((clampH - cardH) / 2 + dp(8f)) else (clampH - cardH - dp(68f))
         }
-        curFloatX = curFloatX.coerceIn(margin, (winW - fw - margin).coerceAtLeast(0))
-        curFloatY = curFloatY.coerceIn(margin, (winH - cardH - botMargin).coerceAtLeast(0))
+        curFloatX = clampX(curFloatX, clampW, fw); curFloatY = clampY(curFloatY, clampH, cardH, isLand)
 
-        updateChildHeights(tabH, stripH, kbH, cardH, ViewGroup.LayoutParams.MATCH_PARENT)
-        cardBodyRow.setBackgroundResource(R.drawable.bg_floating_card)
-        cardBodyRow.clipToOutline = true; cardBodyRow.elevation = dp(8f).toFloat()
+        updateChildHeights(tabH, stripH, kbH, cardH, dh)
+        cardBodyRow.setBackgroundResource(R.drawable.bg_floating_card); cardBodyRow.clipToOutline = true; cardBodyRow.elevation = dp(8f).toFloat()
         mainColumn.setPadding(0, 0, 0, 0)
-        imeCard.layoutParams = FrameLayout.LayoutParams(fw, cardH, Gravity.TOP or Gravity.START).apply { leftMargin = curFloatX; topMargin = curFloatY }
-        lastComputedFloatCardRect.set(curFloatX, curFloatY + tabH, curFloatX + fw, curFloatY + cardH)
+        imeCard.layoutParams = FrameLayout.LayoutParams(fw, cardH, Gravity.TOP or Gravity.START)
+        applyCardTranslation()
         oneHandedGutter.visibility = View.GONE; floatingTopBar.visibility = View.VISIBLE; floatingDragBar.visibility = View.VISIBLE
-        applyCompactToolbar(fw < dp(312f))
+        applyCompactToolbar(fw < dp(304f))
         val pct = (floatScale * 100).toInt()
-        tvFloatDragHandle.text = "≡ 拖动 · $pct%"
+        tvFloatDragHandle.text = "≡ 拖动 · $pct%"; btnHeightMinus.text = "-8%"; btnHeightPlus.text = "+8%"
         tvResizeInfo.text = "悬浮缩放: $pct% (${(fw / density).toInt()}×${(kbH / density).toInt()}dp)"
-        btnHeightMinus.text = "-8%"; btnHeightPlus.text = "+8%"
+        if (logNow) TinyLog.i("FloatGeom", "dw=$dw dh=$dh root=${imeRoot.width}x${imeRoot.height} fw=$fw cardH=$cardH pos=($curFloatX,$curFloatY) scale=$pct%")
         return fw
     }
 
-    private fun applyDockedGeometry(winW: Int, winH: Int, isLand: Boolean): Int {
+    private fun applyDockedGeometry(dw: Int, dh: Int, isLand: Boolean): Int {
         val rawKb = dp(kbHeightDp.toFloat())
-        val kbH = if (isLand) minOf(rawKb, (winH * 0.48f).toInt().coerceAtLeast(dp(156f))) else rawKb
+        val kbH = if (isLand) minOf(rawKb, (dh * 0.48f).toInt().coerceAtLeast(dp(156f))) else rawKb
         val tabH = dp(26f); val stripH = dp(52f); val cardH = tabH + stripH + kbH + dp(10f)
+        lastFw = 0; lastCardH = 0; lastClampW = 0; lastClampH = 0; imeCard.translationX = 0f; imeCard.translationY = 0f
         updateChildHeights(tabH, stripH, kbH, cardH, cardH)
         cardBodyRow.clipToOutline = false; cardBodyRow.elevation = 0f
-        cardBodyRow.setBackgroundColor(ContextCompat.getColor(context, R.color.ime_bg))
-        mainColumn.setPadding(0, 0, 0, dp(10f))
+        cardBodyRow.setBackgroundColor(ContextCompat.getColor(context, R.color.ime_bg)); mainColumn.setPadding(0, 0, 0, dp(10f))
         imeCard.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cardH, Gravity.BOTTOM)
-        lastComputedFloatCardRect.setEmpty(); floatingTopBar.visibility = View.GONE; floatingDragBar.visibility = View.GONE
-        applyCompactToolbar(false)
+        lastComputedFloatCardRect.setEmpty(); floatingTopBar.visibility = View.GONE; floatingDragBar.visibility = View.GONE; applyCompactToolbar(false)
         val effMode = effectiveMode()
         if (effMode == LayoutMode.ONE_HANDED_LEFT || effMode == LayoutMode.ONE_HANDED_RIGHT) {
-            oneHandedGutter.layoutParams = LinearLayout.LayoutParams((winW * 0.18f).toInt().coerceAtLeast(dp(52f)), ViewGroup.LayoutParams.MATCH_PARENT)
+            oneHandedGutter.layoutParams = LinearLayout.LayoutParams((dw * 0.18f).toInt().coerceAtLeast(dp(52f)), ViewGroup.LayoutParams.MATCH_PARENT)
             oneHandedGutter.visibility = View.VISIBLE
             val wantIdx = if (effMode == LayoutMode.ONE_HANDED_RIGHT) 0 else 1
             if (cardBodyRow.indexOfChild(oneHandedGutter) != wantIdx) { cardBodyRow.removeView(oneHandedGutter); cardBodyRow.addView(oneHandedGutter, wantIdx) }
         } else oneHandedGutter.visibility = View.GONE
         tvResizeInfo.text = "当前高度: $kbHeightDp dp"; btnHeightMinus.text = "-16"; btnHeightPlus.text = "+16"
-        return winW
+        return dw
     }
 
     private fun updateChildHeights(tabH: Int, stripH: Int, kbH: Int, overlayH: Int, rootH: Int) {
@@ -255,6 +260,11 @@ class FloatingLayoutHelper(
         overlay.layoutParams = (overlay.layoutParams as FrameLayout.LayoutParams).apply { height = overlayH }
     }
 
+    private fun applyCardTranslation() {
+        imeCard.translationX = curFloatX.toFloat(); imeCard.translationY = curFloatY.toFloat()
+        lastComputedFloatCardRect.set(curFloatX, curFloatY + lastTabH, curFloatX + lastFw, curFloatY + lastCardH)
+    }
+
     private fun applyCompactToolbar(compact: Boolean) {
         val sz = dp(if (compact) 30f else 36f)
         tbCompactViews.forEach { v -> v.layoutParams = v.layoutParams.apply { width = sz; height = sz } }
@@ -262,11 +272,8 @@ class FloatingLayoutHelper(
         tvModelBadge.visibility = if (compact) View.GONE else View.VISIBLE
     }
 
-    private fun resolveWindowBounds(floating: Boolean): Pair<Int, Int> {
-        val (dw, dh) = SmallWindowDetector.getDisplaySize(context)
-        val rw = imeRoot.rootView?.width ?: 0; val rh = imeRoot.rootView?.height ?: 0
-        return (if (rw >= dw * 0.5f) rw else dw) to (if (floating && rh >= dh * 0.72f) rh else dh)
-    }
+    private fun clampX(x: Int, boundW: Int, fw: Int): Int { val m = dp(4f); return x.coerceIn(m, (boundW - fw - m).coerceAtLeast(m)) }
+    private fun clampY(y: Int, boundH: Int, cardH: Int, isLand: Boolean): Int { val tm = dp(4f); val bm = dp(if (isLand) 18f else 28f); return y.coerceIn(tm, (boundH - cardH - bm).coerceAtLeast(tm)) }
 
     private fun readSavedFloatPos(isLand: Boolean) {
         curFloatX = prefs.getInt(if (isLand) "float_x_land" else "float_x_port", -1)

@@ -7,7 +7,7 @@
 **面向端侧离线运行的 12.6M 超小参数个性化输入法（Android 优先 · 简/繁/英融合 · 仿 Gboard 交互）**
 
 [![Android APK CI](https://github.com/Alexlooking/Boo-board/actions/workflows/build-android-apk.yml/badge.svg)](https://github.com/Alexlooking/Boo-board/actions/workflows/build-android-apk.yml)
-![Version](https://img.shields.io/badge/Version-v0.5.5--booboard-5C97F5?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.5.6--booboard-5C97F5?style=flat-square)
 ![Platform](https://img.shields.io/badge/Android-API%2026%2B-3DDC84?style=flat-square)
 ![Model](https://img.shields.io/badge/Model-12.6M%20INT8%20ONNX-FF6F00?style=flat-square)
 ![Emoji](https://img.shields.io/badge/Emoji-Unicode%2016.0-FBBC04?style=flat-square)
@@ -20,7 +20,7 @@
 
 ## 项目简介
 
-**Boo-board** 是一个从零训练超小参数语言模型、主打**端侧完全离线低延迟推理**与**个人用语习惯自适应**的输入法项目。整个端侧资源包预算控制在 **80–100 MB** 上限内（当前 V2 离线资产包压缩后约 **25.1 MB**，核心模型仅 **15.61 MB**），当前已完成并持续迭代 **Android 客户端（`v0.5.5-booboard`）**，后续将向 macOS 与 Windows 扩展。
+**Boo-board** 是一个从零训练超小参数语言模型、主打**端侧完全离线低延迟推理**与**个人用语习惯自适应**的输入法项目。整个端侧资源包预算控制在 **80–100 MB** 上限内（当前 V2 离线资产包压缩后约 **25.1 MB**，核心模型仅 **15.61 MB**），当前已完成并持续迭代 **Android 客户端（`v0.5.6-booboard`）**，后续将向 macOS 与 Windows 扩展。
 
 与依赖云端重度大模型预测或固定静态词库的常规方案不同，Boo-board 采用**「本地统计召回 + 端侧 12.6M 神经网络异步重排 + 本地私有词频自学习」**架构：保证每次敲击微秒级响应，同时让个人高频词、群聊梗与固定搭配离线留存在用户自己设备中。
 
@@ -115,7 +115,7 @@ flowchart LR
 ### 方式一：直接安装 GitHub Actions 编译好的 APK（最快捷）
 
 1. 打开本仓库的 [Build Boo-board Android APK](https://github.com/Alexlooking/Boo-board/actions/workflows/build-android-apk.yml) 工作流页面，点击最近一条绿色（`Success`）构建记录。
-2. 滑动到页面底部的 **Artifacts**，下载 `Boo-board-v0.5.5-*` 压缩包并解压出 `.apk` 文件。
+2. 滑动到页面底部的 **Artifacts**，下载 `Boo-board-v0.5.6-*` 压缩包并解压出 `.apk` 文件。
 3. 将 `.apk` 发送到 Android 手机（要求 **Android 8.0 / API 26+**，支持 `arm64-v8a` 与 `armeabi-v7a`）完成安装。
 4. 打开手机桌面上的 **Boo-board** 图标，依次点击：
    - **第 1 步：在系统设置中勾选启用 Boo-board**
@@ -219,7 +219,7 @@ Boo-board/
 
 ### 项目路线图
 - [x] **Phase 0–2 · 算法与基座验证**：完成本地 CLI 沙盘、80M 预算内的 12.6M / 26M 模型从零预训练与 INT8 量化导出。
-- [x] **Phase 3 · Android 端侧客户端（`v0.5.5-booboard`）**：完成仿 Gboard 5 行布局、模糊音/简拼、单字组词记忆、小窗自动悬浮与比例缩放、Unicode 16.0 全量 Emoji、离线私有微调包导入与 `.tsv` 备份、固定签名 CI。
+- [x] **Phase 3 · Android 端侧客户端（`v0.5.6-booboard`）**：完成仿 Gboard 5 行布局、模糊音/简拼、单字组词记忆、小窗自动悬浮与比例缩放、Unicode 16.0 全量 Emoji、离线私有微调包导入与 `.tsv` 备份、Markdown 诊断报告导出与固定签名 CI。
 - [ ] **Phase 4 · macOS 桌面客户端**：基于 `InputMethodKit` 构建，直接复用同一套 12.6M ONNX 模型、全拼/二元组词库与个人 `.tsv` 词表。
 - [ ] **Phase 5 · 离线优先多端异步同步**：设计端对端加密（E2EE）的 CRDT OpLog + 混合逻辑时钟（HLC）同步协议，在弱网下异步合并手机与电脑端的个人词频记忆。
 - [ ] **Phase 6 · Windows 桌面客户端**：基于 TSF（Text Services Framework）实现相同词库与推理引擎接入。

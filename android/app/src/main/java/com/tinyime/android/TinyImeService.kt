@@ -116,7 +116,7 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         TinyLog.i("IME", "StartInput pkg=$newPkg restart=$restarting keep=$keep rem=${session.remainingText().length}")
         if (!keep) { rescoreJob?.cancel(); cloudJob?.cancel(); session.clear(); currentCandidates = emptyList() }
         page = KeyboardPage.ALPHA; shifted = false
-        val winSig = SmallWindowDetector.detectImmediate(this, info)
+        val winSig = SmallWindowDetector.detectImmediate(this, info, panelController?.isFloating() == true)
         panelController?.apply {
             showPanel(ActivePanel.KEYBOARD); reloadFromPrefs(applyNow = false)
             onInputStart(winSig.isSmallWindow, winSig.editorCenterX, !keep); captureClipboard(clipManager)

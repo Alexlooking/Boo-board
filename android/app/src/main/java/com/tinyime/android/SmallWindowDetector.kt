@@ -30,16 +30,21 @@ object SmallWindowDetector {
     private val matrixVals = FloatArray(9)
     private var lastLoggedSig = ""
 
-    fun detectImmediate(service: InputMethodService, info: EditorInfo?): SmallWindowSignal {
+    fun detectImmediate(
+        service: InputMethodService,
+        info: EditorInfo?,
+        currentlyFloating: Boolean = false
+    ): SmallWindowSignal {
         val focusedPkg = info?.packageName.orEmpty()
         val ffState = readFreeformState(service)
         val ffPkgs = readFreeformPackages(service)
         val pkgMatched = focusedPkg.isNotEmpty() && ffPkgs.contains(focusedPkg) && ffState != -1
 
         val (extrasHint, extraKeys) = inspectExtras(info?.extras)
-        val (realW, _) = getDisplaySize(service)
+        val (realW, realH) = getDisplaySize(service)
         val decorW = service.window?.window?.decorView?.width ?: 0
-        val decorConstrained = realW > 0 && decorW in 1 until (realW * 0.85f).toInt()
+        val decorConstrained = !currentlyFloating && realW > 0 &&
+            decorW in 1 until (realW * 0.85f).toInt() && decorW != realH
 
         val result = when {
             pkgMatched -> SmallWindowSignal(true, "miui_pkg")
@@ -95,7 +100,7 @@ object SmallWindowDetector {
         val pkgMatched = focusedPkg.isNotEmpty() && readFreeformPackages(service).contains(focusedPkg) && ffState != -1
 
         val result = when {
-            scaleX in 0.22f..0.93f && scaleY in 0.22f..0.93f && abs(scaleX - scaleY) < 0.10f ->
+            scaleX in 0.15f..0.93f && scaleY in 0.15f..0.93f && abs(scaleX - scaleY) < 0.10f ->
                 SmallWindowSignal(true, "cursor_scale=${"%.2f".format(scaleX)}", editorCenterX)
             ffState >= 0 && screenEditorRect != null && screenEditorRect.width() > 0f &&
                 screenW > 0 && screenEditorRect.width() < screenW * 0.62f ->

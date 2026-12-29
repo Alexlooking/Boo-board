@@ -239,21 +239,21 @@
                 android:orientation="horizontal">
 
                 <Button
-                    android:id="@+id/btnCopyLog"
+                    android:id="@+id/btnExportLogMd"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="一键复制诊断日志" />
+                    android:text="导出诊断日志 (.md)" />
 
                 <Button
-                    android:id="@+id/btnShareLog"
+                    android:id="@+id/btnShareLogMd"
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="6dp"
                     android:layout_weight="1"
-                    android:text="分享日志" />
+                    android:text="分享日志 (.md 文件)" />
             </LinearLayout>
 
             <Button
