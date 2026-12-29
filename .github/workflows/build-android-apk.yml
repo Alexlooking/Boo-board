@@ -121,8 +121,8 @@ jobs:
             OUT_NAME="Boo-board-${{ github.ref_name }}.apk"
             ARTIFACT_NAME="Boo-board-${{ github.ref_name }}-${{ github.run_number }}"
           else
-            OUT_NAME="Boo-board-v2.2.0-${SHORT_SHA}.apk"
-            ARTIFACT_NAME="Boo-board-v2.2.0-${{ github.run_number }}"
+            OUT_NAME="Boo-board-v2.1.0-${SHORT_SHA}.apk"
+            ARTIFACT_NAME="Boo-board-v2.1.0-${{ github.run_number }}"
           fi
           cp "$APK_RAW" "android/app/build/outputs/apk/debug/${OUT_NAME}"
           echo "APK_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
@@ -144,25 +144,34 @@ jobs:
           APK_PATH="android/app/build/outputs/apk/debug/${{ env.APK_NAME }}"
           APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
           APK_SIZE_MB=$(awk -v b="$(stat -c%s "$APK_PATH")" 'BEGIN { printf "%.2f", b/1048576 }')
-          cat <<EOF > /tmp/release_notes.md
-          ## Boo-board ${TAG_NAME} 正式发布
-
-          ### 核心特性
-          - **端侧 12.6M INT8 + 双层百万词库（L1 + L2 模糊音 SQLite）**：L1 `15万` 高频热词毫秒首拍召回 + L2 `188万+` 只读扩展词库与 `123万+` 模糊音索引 + 全量 `Unihan` 多音单字 + OpenCC `s2tw` 繁体 + 英文词典
-          - **仿 Gboard 5 行深浅色自适应键盘**：数字顶栏、上滑输入标点、空格滑动移动光标、全宽扁平候选栏与顶部浮动拼音标签
-          - **多形态与自由缩放**：支持自由调高、左右单手模式，以及**小窗模式自动切换悬浮卡片**（`72%–138%` 比例拖曳缩放，横竖屏独立位置记忆）
-          - **完整 Unicode 16.0 Emoji 与分类符号面板**：10 个 Emoji 分类 Tab（1,906 基础 + 323 肤色变体）+ 顶部 `Ω` 分类 Unicode 符号页（11 类共 658 个数学/货币/希腊字母等符号）
-          - **离线定制与隐私诊断**：支持离线导入自定义 `.onnx`/`.db`/`.tsv` 包与一键备份个人词库 `.tsv`、密码框自动无痕、Markdown (`.md`) 诊断报告导出与文件分享
-
-          ### 安装与升级指引
-          - 系统要求：**Android 8.0+ (`API 26+`)**，支持 `arm64-v8a` 与 `armeabi-v7a`
-          - 如手机已安装使用相同固定签名的 `0.5.3`–`2.1.0` 版本，下载本版本 APK 后可**直接覆盖升级**，已有本地个人词库完整保留
-
-          ### 文件校验
-          - 文件名：\`${{ env.APK_NAME }}\`
-          - 文件大小：\`${APK_SIZE_MB} MB\`
-          - SHA-256：\`${APK_SHA256}\`
-          EOF
+          awk -v tag="$TAG_NAME" '
+            BEGIN { cap = 0 }
+            $0 ~ "^## \\[" tag "\\]" { cap = 1; next }
+            cap && /^## \[/ { exit }
+            cap { print }
+          ' CHANGELOG.md | sed '/./,$!d' > /tmp/changelog_section.md
+          if [ ! -s /tmp/changelog_section.md ]; then
+            printf '%s\n' "- **端侧 12.6M INT8 + 双层百万词库（L1 15万 + L2 188万词 / 123万模糊音 SQLite）**" > /tmp/changelog_section.md
+          fi
+          {
+            echo "## Boo-board ${TAG_NAME} 正式发布"
+            echo ""
+            cat /tmp/changelog_section.md
+            echo ""
+            echo "### 安装与升级指引"
+            echo "- 系统要求：**Android 8.0+ (\`API 26+\`)**，支持 \`arm64-v8a\` 与 \`armeabi-v7a\`"
+            echo "- 如手机已安装使用相同固定签名的 \`0.5.3\`–\`2.0.0\` 或开发预览版本，下载本版本 APK 后可**直接覆盖升级**，已有本地个人词库与私有微调模型完整保留"
+            echo "- 首次升级启用时会在后台静默解压一次 \`ext_lexicon_v3.db\`（约 1–2 秒，期间不影响正常输入）"
+            echo ""
+            echo "### 文件校验"
+            echo "- 文件名：\`${{ env.APK_NAME }}\`"
+            echo "- 文件大小：\`${APK_SIZE_MB} MB\`"
+            echo "- SHA-256：\`${APK_SHA256}\`"
+            if [ "$TAG_NAME" != "v2.0.0" ]; then
+              echo ""
+              echo "**完整提交对比**：https://github.com/Alexlooking/Boo-board/compare/v2.0.0...${TAG_NAME}"
+            fi
+          } > /tmp/release_notes.md
           if gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" "$APK_PATH" --repo "${{ github.repository }}" --clobber
             gh release edit "$TAG_NAME" --repo "${{ github.repository }}" --title "Boo-board ${TAG_NAME}" --notes-file /tmp/release_notes.md --latest
