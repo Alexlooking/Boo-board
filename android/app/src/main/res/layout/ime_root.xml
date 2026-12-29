@@ -127,6 +127,7 @@
                         <ImageView android:id="@+id/btnFeatureMenu" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:padding="8dp" android:src="@drawable/ic_tb_symbols" />
                         <ImageView android:id="@+id/btnClipboard" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:padding="8dp" android:src="@drawable/ic_tb_clipboard" />
                         <ImageView android:id="@+id/btnEmoji" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:padding="8dp" android:src="@drawable/ic_tb_emoji" />
+                        <ImageView android:id="@+id/btnUnicodeSymbols" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:padding="8dp" android:src="@drawable/ic_tb_unicode" />
                         <TextView android:id="@+id/btnTradToggle" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:gravity="center" android:text="简" android:textColor="@color/ime_text_secondary" android:textSize="14sp" android:textStyle="bold" />
                         <TextView android:id="@+id/btnLangMode" android:layout_width="48dp" android:layout_height="36dp" android:background="@drawable/bg_candidate_item" android:gravity="center" android:text="中/En" android:textColor="@color/ime_text_secondary" android:textSize="13sp" />
                         <TextView android:id="@+id/tvModelBadge" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:gravity="center" android:maxLines="1" android:text="12.6M" android:textColor="@color/ime_text_secondary" android:textSize="11sp" />
@@ -225,6 +226,18 @@
                             <TextView android:id="@+id/btnEmojiBack" android:layout_width="64dp" android:layout_height="30dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="ABC" android:textColor="@color/ime_text_primary" android:textSize="13sp" />
                             <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
                             <TextView android:id="@+id/btnEmojiBackspace" android:layout_width="64dp" android:layout_height="30dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="⌫" android:textColor="@color/ime_text_primary" android:textSize="16sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout android:id="@+id/unicodePanel" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/ime_bg" android:orientation="vertical" android:padding="4dp" android:visibility="gone">
+                        <HorizontalScrollView android:id="@+id/unicodeTabScroll" android:layout_width="match_parent" android:layout_height="36dp" android:scrollbars="none">
+                            <LinearLayout android:id="@+id/unicodeTabRow" android:layout_width="wrap_content" android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="2dp" />
+                        </HorizontalScrollView>
+                        <androidx.recyclerview.widget.RecyclerView android:id="@+id/rvUnicode" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp">
+                            <TextView android:id="@+id/btnUnicodeBack" android:layout_width="64dp" android:layout_height="30dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="ABC" android:textColor="@color/ime_text_primary" android:textSize="13sp" />
+                            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+                            <TextView android:id="@+id/btnUnicodeBackspace" android:layout_width="64dp" android:layout_height="30dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="⌫" android:textColor="@color/ime_text_primary" android:textSize="16sp" />
                         </LinearLayout>
                     </LinearLayout>
                 </FrameLayout>

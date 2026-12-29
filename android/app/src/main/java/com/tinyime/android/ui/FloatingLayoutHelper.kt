@@ -46,7 +46,7 @@ class FloatingLayoutHelper(
     private val btnLangMode: View = root.findViewById(R.id.btnLangMode)
     private val tvModelBadge: View = root.findViewById(R.id.tvModelBadge)
     private val tbCompactViews: List<View> = listOf(
-        R.id.btnFeatureMenu, R.id.btnClipboard, R.id.btnEmoji,
+        R.id.btnFeatureMenu, R.id.btnClipboard, R.id.btnEmoji, R.id.btnUnicodeSymbols,
         R.id.btnTradToggle, R.id.btnSettings, R.id.btnHideKeyboard
     ).map { root.findViewById(it) }
 
@@ -223,7 +223,7 @@ class FloatingLayoutHelper(
         imeCard.layoutParams = FrameLayout.LayoutParams(fw, cardH, Gravity.TOP or Gravity.START)
         applyCardTranslation()
         oneHandedGutter.visibility = View.GONE; floatingTopBar.visibility = View.VISIBLE; floatingDragBar.visibility = View.VISIBLE
-        applyCompactToolbar(fw < dp(304f))
+        applyCompactToolbar(fw)
         val pct = (floatScale * 100).toInt()
         tvFloatDragHandle.text = "≡ 拖动 · $pct%"; btnHeightMinus.text = "-8%"; btnHeightPlus.text = "+8%"
         tvResizeInfo.text = "悬浮缩放: $pct% (${(fw / density).toInt()}×${(kbH / density).toInt()}dp)"
@@ -240,7 +240,7 @@ class FloatingLayoutHelper(
         cardBodyRow.clipToOutline = false; cardBodyRow.elevation = 0f
         cardBodyRow.setBackgroundColor(ContextCompat.getColor(context, R.color.ime_bg)); mainColumn.setPadding(0, 0, 0, dp(10f))
         imeCard.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cardH, Gravity.BOTTOM)
-        lastComputedFloatCardRect.setEmpty(); floatingTopBar.visibility = View.GONE; floatingDragBar.visibility = View.GONE; applyCompactToolbar(false)
+        lastComputedFloatCardRect.setEmpty(); floatingTopBar.visibility = View.GONE; floatingDragBar.visibility = View.GONE; applyCompactToolbar(dw)
         val effMode = effectiveMode()
         if (effMode == LayoutMode.ONE_HANDED_LEFT || effMode == LayoutMode.ONE_HANDED_RIGHT) {
             oneHandedGutter.layoutParams = LinearLayout.LayoutParams((dw * 0.18f).toInt().coerceAtLeast(dp(52f)), ViewGroup.LayoutParams.MATCH_PARENT)
@@ -265,11 +265,16 @@ class FloatingLayoutHelper(
         lastComputedFloatCardRect.set(curFloatX, curFloatY + lastTabH, curFloatX + lastFw, curFloatY + lastCardH)
     }
 
-    private fun applyCompactToolbar(compact: Boolean) {
-        val sz = dp(if (compact) 30f else 36f)
+    private fun applyCompactToolbar(widthPx: Int) {
+        val (szDp, langDp, hideBadge) = when {
+            widthPx in 1 until dp(276f) -> Triple(27f, 34f, true)
+            widthPx in dp(276f) until dp(344f) -> Triple(31f, 40f, true)
+            else -> Triple(36f, 48f, false)
+        }
+        val sz = dp(szDp)
         tbCompactViews.forEach { v -> v.layoutParams = v.layoutParams.apply { width = sz; height = sz } }
-        btnLangMode.layoutParams = btnLangMode.layoutParams.apply { width = dp(if (compact) 38f else 48f); height = sz }
-        tvModelBadge.visibility = if (compact) View.GONE else View.VISIBLE
+        btnLangMode.layoutParams = btnLangMode.layoutParams.apply { width = dp(langDp); height = sz }
+        tvModelBadge.visibility = if (hideBadge) View.GONE else View.VISIBLE
     }
 
     private fun clampX(x: Int, boundW: Int, fw: Int): Int { val m = dp(4f); return x.coerceIn(m, (boundW - fw - m).coerceAtLeast(m)) }

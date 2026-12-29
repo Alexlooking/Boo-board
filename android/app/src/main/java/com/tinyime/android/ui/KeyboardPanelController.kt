@@ -12,7 +12,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.tinyime.android.R
 
-enum class ActivePanel { KEYBOARD, EXPANDED, MENU, RESIZE, CLIPBOARD, EMOJI }
+enum class ActivePanel { KEYBOARD, EXPANDED, MENU, RESIZE, CLIPBOARD, EMOJI, UNICODE }
 enum class LayoutMode { NORMAL, ONE_HANDED_LEFT, ONE_HANDED_RIGHT, FLOATING }
 
 /**
@@ -42,7 +42,8 @@ class KeyboardPanelController(
         ActivePanel.MENU to root.findViewById(R.id.featureMenuPanel),
         ActivePanel.RESIZE to root.findViewById(R.id.resizePanel),
         ActivePanel.CLIPBOARD to root.findViewById(R.id.clipboardPanel),
-        ActivePanel.EMOJI to root.findViewById(R.id.emojiPanel)
+        ActivePanel.EMOJI to root.findViewById(R.id.emojiPanel),
+        ActivePanel.UNICODE to root.findViewById(R.id.unicodePanel)
     )
 
     val clipStore = ClipboardStore(context)
@@ -59,12 +60,23 @@ class KeyboardPanelController(
         rvEmoji = root.findViewById(R.id.rvEmoji),
         onCommitEmoji = onCommitText
     )
+    private val unicodePanel = UnicodeSymbolPanelController(
+        context = context,
+        prefs = prefs,
+        tabScroll = root.findViewById(R.id.unicodeTabScroll),
+        tabRow = root.findViewById(R.id.unicodeTabRow),
+        rvSymbols = root.findViewById(R.id.rvUnicode),
+        onCommitSymbol = onCommitText
+    )
     private val layoutHelper = FloatingLayoutHelper(
         root = root,
         context = context,
         prefs = prefs,
         onLayoutChanged = onLayoutChanged,
-        onPanelWidthChanged = { widthPx -> emojiPanel.updateForWidth(widthPx) }
+        onPanelWidthChanged = { widthPx ->
+            emojiPanel.updateForWidth(widthPx)
+            unicodePanel.updateForWidth(widthPx)
+        }
     )
 
     var activePanel: ActivePanel = ActivePanel.KEYBOARD; private set
@@ -115,6 +127,7 @@ class KeyboardPanelController(
         if (panel == ActivePanel.CLIPBOARD) refreshClipboard()
         if (panel == ActivePanel.EMOJI) emojiPanel.onPanelShown(layoutHelper.panelWidthPx)
         else emojiPanel.hideVariantBar()
+        if (panel == ActivePanel.UNICODE) unicodePanel.onPanelShown(layoutHelper.panelWidthPx)
         if (panel == ActivePanel.MENU) refreshCloudTile()
     }
 
@@ -144,6 +157,7 @@ class KeyboardPanelController(
         root.findViewById<View>(R.id.btnFeatureMenu).setOnClickListener { togglePanel(ActivePanel.MENU) }
         root.findViewById<View>(R.id.btnClipboard).setOnClickListener { togglePanel(ActivePanel.CLIPBOARD) }
         root.findViewById<View>(R.id.btnEmoji).setOnClickListener { togglePanel(ActivePanel.EMOJI) }
+        root.findViewById<View>(R.id.btnUnicodeSymbols).setOnClickListener { togglePanel(ActivePanel.UNICODE) }
         btnExpand.setOnClickListener { togglePanel(ActivePanel.EXPANDED) }
         root.findViewById<View>(R.id.btnExpandedClose).setOnClickListener { showPanel(ActivePanel.KEYBOARD) }
         btnFilterAll.setOnClickListener { setSingleCharFilter(false) }
@@ -182,6 +196,8 @@ class KeyboardPanelController(
         root.findViewById<View>(R.id.btnClipClose).setOnClickListener { showPanel(ActivePanel.KEYBOARD) }
         root.findViewById<View>(R.id.btnEmojiBack).setOnClickListener { showPanel(ActivePanel.KEYBOARD) }
         root.findViewById<View>(R.id.btnEmojiBackspace).setOnClickListener { onBackspace() }
+        root.findViewById<View>(R.id.btnUnicodeBack).setOnClickListener { showPanel(ActivePanel.KEYBOARD) }
+        root.findViewById<View>(R.id.btnUnicodeBackspace).setOnClickListener { onBackspace() }
     }
 
     private fun togglePanel(target: ActivePanel) = showPanel(if (activePanel == target) ActivePanel.KEYBOARD else target)
