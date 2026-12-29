@@ -49,6 +49,8 @@ internal object LexiconLoader {
         var zhEntries = 0; var bgEntries = 0; var enEntries = 0; var polyAdded = 0; var properAdded = 0
 
         val elapsedMs = measureTimeMillis {
+            val hasExtDb = AssetStreamHelper.listTinyImeAssets(context).any { it.startsWith("ext_lexicon.db") }
+            val multiCap = if (hasExtDb) 165_000 else 210_000
             var multiWords = 0
             readLines(context, "tinyime/lexicon_zh_clean.tsv", "ZhLex", errs) { line ->
                 val p1 = line.indexOf('\t')
@@ -62,7 +64,7 @@ internal object LexiconLoader {
                         val zList = zhLex.getOrPut(py) { ArrayList(6) }
                         if (zList.size < 24) zList.add(w to sc)
                         indexFuzzy(fuzzyZh, py, w, sc); indexPrefix(prefixes, py, w, sc)
-                    } else if (multiWords < 210_000) {
+                    } else if (multiWords < multiCap) {
                         val zList = zhLex.getOrPut(py) { ArrayList(6) }
                         if (zList.size < 24) { zList.add(w to sc); zhEntries++; multiWords++ }
                         if (multiWords <= 80_000) indexFuzzy(fuzzyZh, py, w, sc)

@@ -228,6 +228,14 @@ class SettingsActivity : AppCompatActivity() {
         appendLine("引擎初始化: ${if (engine.isInitialized) "完成 (${m.initElapsedMs} ms)" else "加载中..."}")
         appendLine("资产目录:   ${m.assetFiles.joinToString(", ").ifEmpty { "(空)" }}")
         appendLine("词库资产:   ${if (m.assetsLoaded) "✅ ${m.zhWordCount}词 / ${m.bigramCount}二元组 / ${m.enWordCount}英文" else "⚠️ 仅内置精简词库"}")
+        val extLine = when {
+            m.extDbUnpacking -> "⏳ 后台首次解压挂载中..."
+            m.extDbReady -> "✅ ${m.extWordCount}词 / 模糊${m.extFuzzyCount}" +
+                (if (m.extPrivateCount > 0) " (+私有${m.extPrivateCount})" else "") +
+                " | avg=${"%.2f".format(m.extAvgMs)}ms P95=${"%.2f".format(m.extP95Ms)}ms"
+            else -> "未启用"
+        }
+        appendLine("百万扩展库: $extLine")
         val modelTag = if (m.isPersonalModel) "✅ 私有微调 12.6M INT8" else "✅ 内置通用 12.6M INT8"
         appendLine("12.6M ONNX: ${if (m.neuralReady) modelTag else "⚠️ 未就绪"}")
         appendLine("OpenCC繁简: ${when { m.openCcReady -> "✅ s2tw ${m.openCcCount}条"; m.lastError.contains("OpenCC") -> "⚠️ 加载失败"; else -> "按需加载（切繁体时载入）" }}")

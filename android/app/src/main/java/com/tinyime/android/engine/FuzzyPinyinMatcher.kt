@@ -100,8 +100,7 @@ object FuzzyPinyinMatcher {
     }
 
     fun normalizeFuzzyKey(py: String): String {
-        val syls = splitSyllables(py, -1, VALID_SYLLABLES)
-            .ifEmpty { splitSyllables(py, -1, FUZZY_EXTRA_SYLLABLES) }
+        val syls = splitBest(py)
         if (syls.isNotEmpty()) {
             return buildString(py.length) {
                 for (s in syls) append(normalizeSyllable(s))
@@ -110,6 +109,28 @@ object FuzzyPinyinMatcher {
         return py
             .replace("zh", "z").replace("ch", "c").replace("sh", "s")
             .replace(FUZZY_FALLBACK_ENDINGS) { it.value.dropLast(1) }
+    }
+
+    fun splitBest(py: String): List<String> =
+        splitSyllables(py, -1, VALID_SYLLABLES).ifEmpty { splitSyllables(py, -1, FUZZY_EXTRA_SYLLABLES) }
+
+    fun expandWordLnFhVariants(py: String, maxVariants: Int = 6): List<String> {
+        val syls = splitBest(py)
+        if (syls.size !in 2..5) return emptyList()
+        val out = LinkedHashSet<String>(maxVariants)
+        for (idx in syls.indices) {
+            val base = syls[idx]
+            for (alt in expandLnFhVariants(base)) {
+                val cand = buildString(py.length) {
+                    for (k in syls.indices) append(if (k == idx) alt else syls[k])
+                }
+                if (cand != py) {
+                    out.add(cand)
+                    if (out.size >= maxVariants) return out.toList()
+                }
+            }
+        }
+        return out.toList()
     }
 
     private fun normalizeSyllable(syl: String): String {

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       assets_url:
-        description: 'Optional direct URL to tinyime_assets_v2.zip (overrides repo variable TINYIME_ASSETS_URL)'
+        description: 'Optional direct URL to tinyime_assets_v3.zip (overrides repo variable TINYIME_ASSETS_URL)'
         required: false
         default: ''
 
@@ -37,7 +37,7 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Download and inject V2 offline assets (.gz -> .gzbin)
+      - name: Download and inject V3 offline assets (.gz -> .gzbin)
         env:
           INPUT_URL: ${{ github.event.inputs.assets_url }}
           VAR_URL: ${{ vars.TINYIME_ASSETS_URL }}
@@ -54,14 +54,14 @@ jobs:
           else
             ASSETS_TAG="${ASSETS_RELEASE_TAG:-}"
             if [ -z "$ASSETS_TAG" ]; then
-              ASSETS_TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=30" --jq '[.[] | select(.assets[]?.name == "tinyime_assets_v2.zip")][0].tag_name // empty')
+              ASSETS_TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=30" --jq '[.[] | select(.assets[]?.name == "tinyime_assets_v3.zip")][0].tag_name // empty')
             fi
             if [ -n "$ASSETS_TAG" ]; then
-              echo "Downloading tinyime_assets_v2.zip from release tag: $ASSETS_TAG"
-              gh release download "$ASSETS_TAG" --repo "${{ github.repository }}" --pattern 'tinyime_assets_v2.zip' --output /tmp/tinyime_assets.zip
+              echo "Downloading tinyime_assets_v3.zip from release tag: $ASSETS_TAG"
+              gh release download "$ASSETS_TAG" --repo "${{ github.repository }}" --pattern 'tinyime_assets_v3.zip' --output /tmp/tinyime_assets.zip
             else
-              echo "Fallback: downloading tinyime_assets_v2.zip from latest release..."
-              gh release download --repo "${{ github.repository }}" --pattern 'tinyime_assets_v2.zip' --output /tmp/tinyime_assets.zip
+              echo "Fallback: downloading tinyime_assets_v3.zip from latest release..."
+              gh release download --repo "${{ github.repository }}" --pattern 'tinyime_assets_v3.zip' --output /tmp/tinyime_assets.zip
             fi
           fi
 
@@ -74,7 +74,7 @@ jobs:
             [ -f "$f" ] && mv "$f" "${f}bin"
           done
 
-          for req in tinyime_fast12m_int8.onnx vocab_8192.json lexicon_zh_clean.tsv.gzbin bigram_zh.tsv.gzbin lexicon_en.tsv.gzbin opencc_s2tw.tsv.gzbin; do
+          for req in tinyime_fast12m_int8.onnx vocab_8192.json lexicon_zh_clean.tsv.gzbin ext_lexicon.db.gzbin bigram_zh.tsv.gzbin lexicon_en.tsv.gzbin opencc_s2tw.tsv.gzbin; do
             test -s "$ASSETS_DIR/$req" || { echo "::error::Missing or empty asset $req"; exit 1; }
           done
           ls -lh "$ASSETS_DIR"
@@ -110,7 +110,7 @@ jobs:
           test -f "$APK_RAW"
           keytool -printcert -jarfile "$APK_RAW" | grep -E "Owner:|SHA256:" || true
           unzip -l "$APK_RAW" | grep "assets/tinyime/"
-          for req in tinyime_fast12m_int8.onnx vocab_8192.json lexicon_zh_clean.tsv.gzbin bigram_zh.tsv.gzbin lexicon_en.tsv.gzbin opencc_s2tw.tsv.gzbin; do
+          for req in tinyime_fast12m_int8.onnx vocab_8192.json lexicon_zh_clean.tsv.gzbin ext_lexicon.db.gzbin bigram_zh.tsv.gzbin lexicon_en.tsv.gzbin opencc_s2tw.tsv.gzbin; do
             unzip -l "$APK_RAW" | grep -q "assets/tinyime/$req" || { echo "::error::APK missing assets/tinyime/$req"; exit 1; }
           done
           for req in assets/emoji/unicode_emoji.tsv assets/emoji/unicode_symbols.tsv assets/dict/polyphone_chars.tsv assets/dict/proper_nouns_polyphones.tsv; do
@@ -121,8 +121,8 @@ jobs:
             OUT_NAME="Boo-board-${{ github.ref_name }}.apk"
             ARTIFACT_NAME="Boo-board-${{ github.ref_name }}-${{ github.run_number }}"
           else
-            OUT_NAME="Boo-board-v2.1.0-${SHORT_SHA}.apk"
-            ARTIFACT_NAME="Boo-board-v2.1.0-${{ github.run_number }}"
+            OUT_NAME="Boo-board-v2.2.0-${SHORT_SHA}.apk"
+            ARTIFACT_NAME="Boo-board-v2.2.0-${{ github.run_number }}"
           fi
           cp "$APK_RAW" "android/app/build/outputs/apk/debug/${OUT_NAME}"
           echo "APK_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
@@ -148,15 +148,15 @@ jobs:
           ## Boo-board ${TAG_NAME} 正式发布
 
           ### 核心特性
-          - **端侧 12.6M INT8 ONNX 双阶段解码**：全拼 / 模糊音 / 首字母简拼 / 单字逐段组词自学习 + OpenCC `s2tw` 繁体 + 基础英文词典
+          - **端侧 12.6M INT8 + 双层百万词库（L1 + L2 模糊音 SQLite）**：L1 `15万` 高频热词毫秒首拍召回 + L2 `188万+` 只读扩展词库与 `123万+` 模糊音索引 + 全量 `Unihan` 多音单字 + OpenCC `s2tw` 繁体 + 英文词典
           - **仿 Gboard 5 行深浅色自适应键盘**：数字顶栏、上滑输入标点、空格滑动移动光标、全宽扁平候选栏与顶部浮动拼音标签
           - **多形态与自由缩放**：支持自由调高、左右单手模式，以及**小窗模式自动切换悬浮卡片**（`72%–138%` 比例拖曳缩放，横竖屏独立位置记忆）
-          - **完整 Unicode 16.0 Emoji 库**：10 个分类 Tab、1,906 个基础 Emoji、323 项 5 档肤色长按选择
-          - **离线定制与隐私诊断**：支持离线导入自定义 `.onnx`/`.tsv` 包与一键备份个人词库 `.tsv`、密码框自动无痕、Markdown (`.md`) 诊断报告导出与文件分享
+          - **完整 Unicode 16.0 Emoji 与分类符号面板**：10 个 Emoji 分类 Tab（1,906 基础 + 323 肤色变体）+ 顶部 `Ω` 分类 Unicode 符号页（11 类共 658 个数学/货币/希腊字母等符号）
+          - **离线定制与隐私诊断**：支持离线导入自定义 `.onnx`/`.db`/`.tsv` 包与一键备份个人词库 `.tsv`、密码框自动无痕、Markdown (`.md`) 诊断报告导出与文件分享
 
           ### 安装与升级指引
           - 系统要求：**Android 8.0+ (`API 26+`)**，支持 `arm64-v8a` 与 `armeabi-v7a`
-          - 如手机已安装使用相同固定签名的 `0.5.3`–`0.5.6` 版本，下载本版本 APK 后可**直接覆盖升级**，已有本地个人词库完整保留
+          - 如手机已安装使用相同固定签名的 `0.5.3`–`2.1.0` 版本，下载本版本 APK 后可**直接覆盖升级**，已有本地个人词库完整保留
 
           ### 文件校验
           - 文件名：\`${{ env.APK_NAME }}\`

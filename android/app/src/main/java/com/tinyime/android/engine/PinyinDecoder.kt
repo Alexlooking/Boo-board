@@ -13,7 +13,7 @@ data class ScoredCandidate(
  * Offline Pinyin & English decoder supporting calibrated personal boosts, fuzzy syllables
  * (zh/z, ch/c, sh/s, nasal finals, optional l/n/f/h/r), initials (简拼), and single-char picking.
  */
-class PinyinDecoder(private val userDb: UserLexiconDb) {
+class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLexiconDb? = null) {
 
     private data class DpNode(val score: Float, val lastWord: String, val text: String)
 
@@ -87,6 +87,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
         synchronized(cacheLock) { decodeCache[cacheKey] }?.let { return it }
 
         val snap = data
+        val extSpans = if (extDb?.isReady == true && n >= 3) extDb.lookupSpansBatch(s, fuzzyEnabled, fuzzyLnFh) else emptyMap()
         val dp = Array<MutableList<DpNode>>(n + 1) { ArrayList() }
         dp[0].add(DpNode(0f, "", ""))
 
@@ -100,6 +101,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
                 val userHits = calibrateUserDpEntries(sub, n, if (includeUserDict) userDb.getBoostCandidates(sub) else emptyList(), dictHits, snap)
                 if (userHits.isNotEmpty()) expandEntries(userHits, active, dp[j], snap.bigrams)
                 if (dictHits != null) expandEntries(dictHits, active, dp[j], snap.bigrams)
+                extSpans[sub]?.let { expandEntries(it, active, dp[j], snap.bigrams) }
                 if (fuzzyEnabled) expandFuzzySub(sub, active, dp[j], snap, fuzzyLnFh)
             }
         }
@@ -129,6 +131,13 @@ class PinyinDecoder(private val userDb: UserLexiconDb) {
                 .ifEmpty { if (fuzzyEnabled && n in 3..12) decodeMixedAbbr(s, snap, beam) else emptyList() }
                 .ifEmpty { tryNeighborFix(s, includeUserDict, snap) }
             for (cand in fallbackHits) if (seen.add(cand.text)) out.add(cand)
+        }
+        if (extDb?.isReady == true && n in 3..24) {
+            val (extExact, extFuzzy) = extDb.lookupFull(s, fuzzyEnabled, fuzzyLnFh)
+            var eAdd = 0
+            for ((w, sc) in extExact) if (seen.add(w)) { out.add(ScoredCandidate(w, sc, n)); if (++eAdd >= 6) break }
+            var fAdd = 0
+            for ((w, sc) in extFuzzy) if (seen.add(w)) { out.add(ScoredCandidate(w, sc, n)); if (++fAdd >= 4) break }
         }
 
         appendPrefixAndSingleChars(s, n, includeUserDict, snap, out, seen, fuzzyEnabled)

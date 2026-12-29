@@ -34,6 +34,13 @@ data class EngineMetrics(
     val bigramCount: Int,
     val enWordCount: Int,
     val openCcCount: Int,
+    val extDbReady: Boolean,
+    val extDbUnpacking: Boolean,
+    val extWordCount: Int,
+    val extFuzzyCount: Int,
+    val extPrivateCount: Int,
+    val extAvgMs: Double,
+    val extP95Ms: Double,
     val userWordCount: Int,
     val initElapsedMs: Long,
     val fastAvgMs: Double,
@@ -64,7 +71,8 @@ class ImeEngine(context: Context) {
     }.asCoroutineDispatcher()
 
     val userDb = UserLexiconDb(appContext)
-    val decoder = PinyinDecoder(userDb)
+    val extDb = ExtLexiconDb(appContext)
+    val decoder = PinyinDecoder(userDb, extDb)
     val scorer = OnnxNeuralScorer()
     val openCc = OpenCcConverter()
     val cloudClient = CloudPinyinClient()
@@ -89,6 +97,7 @@ class ImeEngine(context: Context) {
                 TinyLog.i("Engine", "assets/tinyime entries=${assetDirEntries.joinToString(", ").ifEmpty { "(none)" }}")
                 runCatching {
                     userDb.warmUpCache(); decoder.loadFromAssets(appContext); scorer.loadFromAssets(appContext)
+                    extDb.initFastOrBackground { decoder.invalidateCache() }
                 }.onFailure { err ->
                     lastError = "Init: ${err.javaClass.simpleName}: ${err.message}"
                     TinyLog.e("Engine", "Unexpected init failure", err)
@@ -195,10 +204,13 @@ class ImeEngine(context: Context) {
 
     fun getMetrics(): EngineMetrics {
         val (fastAvg, fastP95) = statsOf(fastLatencyWindow); val (nnAvg, nnP95) = statsOf(nnLatencyWindow)
-        val errors = listOf(lastError, decoder.loadError, openCc.loadError, scorer.lastError).filter { it.isNotBlank() }
+        val (extAvg, extP95) = extDb.latencyStats()
+        val errors = listOf(lastError, decoder.loadError, extDb.lastError, openCc.loadError, scorer.lastError).filter { it.isNotBlank() }
         return EngineMetrics(
             decoder.assetsLoaded, scorer.isReady, scorer.isPersonalModel, openCc.isLoaded, assetDirEntries,
-            decoder.zhWordCount, decoder.bigramCount, decoder.enWordCount, openCc.entryCount, userDb.totalEntries,
+            decoder.zhWordCount, decoder.bigramCount, decoder.enWordCount, openCc.entryCount,
+            extDb.isReady, extDb.isUnpacking, extDb.entryCount, extDb.fuzzyCount, extDb.privateEntryCount,
+            extAvg, extP95, userDb.totalEntries,
             initElapsedMs, fastAvg, fastP95, nnAvg, nnP95, nnTimeoutCount.get(), nnSkipCount.get(),
             cloudClient.hitCount, cloudClient.failCount, cloudClient.lastProvider, cloudClient.lastError,
             maxTouchMs, readRssMb(), errors.joinToString("\n").ifEmpty { "无" }

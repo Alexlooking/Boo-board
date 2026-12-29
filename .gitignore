@@ -26,3 +26,6 @@ local_signing/
 *.p12
 *.jks
 *.keystore
+local_assets_build/
+*.db
+*.db.gz

@@ -1,11 +1,11 @@
 package com.tinyime.android.engine
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import com.tinyime.android.TinyLog
 import java.io.BufferedReader
 import java.io.File
-import java.io.InputStreamReader
 import java.util.zip.ZipInputStream
 
 data class ImportResult(val wordsImported: Int, val modelUpdated: Boolean, val summary: String)
@@ -19,25 +19,23 @@ object PersonalPackImporter {
     fun importFromUri(context: Context, engine: ImeEngine, uri: Uri): ImportResult {
         val tempFile = File(context.cacheDir, "personal_import_tmp.bin")
         val tmpOnnx = File(context.filesDir, "personal_12m_int8.onnx.tmp")
-        var copiedOnnx = false
+        val tmpDb = File(context.filesDir, "${ExtLexiconDb.PRIVATE_DB_FILE}.tmp")
+        var copiedOnnx = false; var copiedDb = false
         val wordEntries = ArrayList<Triple<String, String, Int>>(1024)
 
         try {
             val stream = context.contentResolver.openInputStream(uri)
                 ?: return ImportResult(0, false, "无法读取所选文件")
-            stream.use { input ->
-                tempFile.outputStream().use { out -> input.copyTo(out) }
-            }
-            if (tempFile.length() < 4L) {
-                return ImportResult(0, false, "所选文件为空")
-            }
+            stream.use { input -> tempFile.outputStream().use { out -> input.copyTo(out) } }
+            if (tempFile.length() < 4L) return ImportResult(0, false, "所选文件为空")
 
-            val hdr = ByteArray(2)
-            tempFile.inputStream().use { it.read(hdr, 0, 2) }
-            val isZip = hdr[0].toInt() == 0x50 && hdr[1].toInt() == 0x4B
+            val hdr = ByteArray(16)
+            val readHdr = tempFile.inputStream().use { it.read(hdr, 0, 16) }
+            val isZip = readHdr >= 2 && hdr[0].toInt() == 0x50 && hdr[1].toInt() == 0x4B
+            val isSqlite = readHdr == 16 && hdr.decodeToString() == "SQLite format 3\u0000"
 
-            if (isZip) {
-                ZipInputStream(tempFile.inputStream().buffered()).use { zis ->
+            when {
+                isZip -> ZipInputStream(tempFile.inputStream().buffered()).use { zis ->
                     var entry = zis.nextEntry
                     while (entry != null) {
                         val name = entry.name.substringAfterLast('/').lowercase()
@@ -48,20 +46,24 @@ object PersonalPackImporter {
                                     tmpOnnx.outputStream().use { zis.copyTo(it) }
                                     if (tmpOnnx.length() > 100_000L) copiedOnnx = true else tmpOnnx.delete()
                                 }
+                                name.endsWith(".db") -> {
+                                    tmpDb.outputStream().use { zis.copyTo(it) }
+                                    if (isValidExtDbFile(tmpDb)) copiedDb = true else tmpDb.delete()
+                                }
                             }
                         }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
+                        zis.closeEntry(); entry = zis.nextEntry
                     }
                 }
-            } else {
-                tempFile.bufferedReader(Charsets.UTF_8).use { parseTsvLines(it, wordEntries) }
+                isSqlite -> {
+                    tempFile.copyTo(tmpDb, overwrite = true)
+                    if (isValidExtDbFile(tmpDb)) copiedDb = true else tmpDb.delete()
+                }
+                else -> tempFile.bufferedReader(Charsets.UTF_8).use { parseTsvLines(it, wordEntries) }
             }
 
             val importedWords = if (wordEntries.isNotEmpty()) {
-                val n = engine.userDb.batchImport(wordEntries)
-                engine.decoder.invalidateCache()
-                n
+                val n = engine.userDb.batchImport(wordEntries); engine.decoder.invalidateCache(); n
             } else 0
 
             var modelUpdated = false
@@ -72,24 +74,41 @@ object PersonalPackImporter {
                     modelUpdated = engine.scorer.loadFromAssets(context) && engine.scorer.isPersonalModel
                 }
             }
-
-            val summary = buildString {
-                if (importedWords > 0) append("导入个人词库 $importedWords 条")
-                if (modelUpdated) {
-                    if (isNotEmpty()) append("；")
-                    append("已启用私有微调 12.6M 模型")
+            var dbUpdated = false
+            if (copiedDb) {
+                val targetDb = File(context.filesDir, ExtLexiconDb.PRIVATE_DB_FILE)
+                if (targetDb.exists()) targetDb.delete()
+                if (tmpDb.renameTo(targetDb)) {
+                    engine.extDb.reloadPrivateDb(); engine.decoder.invalidateCache()
+                    dbUpdated = engine.extDb.privateEntryCount > 0
                 }
-                if (isEmpty()) append("未发现有效 .onnx 模型或 .tsv 词库")
             }
+
+            val parts = ArrayList<String>(3)
+            if (importedWords > 0) parts.add("导入个人词库 $importedWords 条")
+            if (modelUpdated) parts.add("已启用私有微调 12.6M 模型")
+            if (dbUpdated) parts.add("已挂载私有扩展库 (${engine.extDb.privateEntryCount}词)")
+            val summary = parts.joinToString("；").ifEmpty { "未发现有效 .onnx 模型、.db 扩展库或 .tsv 词库" }
             TinyLog.i("Importer", summary)
             return ImportResult(importedWords, modelUpdated, summary)
         } catch (t: Throwable) {
             TinyLog.e("Importer", "Personal pack import failed", t)
             return ImportResult(0, false, "导入失败: ${t.javaClass.simpleName}: ${t.message}")
         } finally {
-            tempFile.delete()
-            tmpOnnx.delete()
+            tempFile.delete(); tmpOnnx.delete(); tmpDb.delete()
         }
+    }
+
+    private fun isValidExtDbFile(file: File): Boolean {
+        if (!file.exists() || file.length() <= 4096L) return false
+        val magic = ByteArray(16)
+        val n = runCatching { file.inputStream().use { it.read(magic, 0, 16) } }.getOrDefault(0)
+        if (n != 16 || magic.decodeToString() != "SQLite format 3\u0000") return false
+        return runCatching {
+            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use { db ->
+                db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ext_words'", null).use { it.moveToFirst() }
+            }
+        }.getOrDefault(false)
     }
 
     fun exportUserDictToUri(context: Context, engine: ImeEngine, uri: Uri): String {
