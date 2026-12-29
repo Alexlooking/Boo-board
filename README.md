@@ -7,7 +7,7 @@
 **面向端侧离线运行的 12.6M 超小参数个性化输入法（Android 优先 · 简/繁/英融合 · 仿 Gboard 交互）**
 
 [![Android APK CI](https://github.com/Alexlooking/Boo-board/actions/workflows/build-android-apk.yml/badge.svg)](https://github.com/Alexlooking/Boo-board/actions/workflows/build-android-apk.yml)
-![Version](https://img.shields.io/badge/Version-v0.5.6--booboard-5C97F5?style=flat-square)
+[![GitHub Release](https://img.shields.io/github/v/release/Alexlooking/Boo-board?style=flat-square&color=5C97F5)](https://github.com/Alexlooking/Boo-board/releases/latest)
 ![Platform](https://img.shields.io/badge/Android-API%2026%2B-3DDC84?style=flat-square)
 ![Model](https://img.shields.io/badge/Model-12.6M%20INT8%20ONNX-FF6F00?style=flat-square)
 ![Emoji](https://img.shields.io/badge/Emoji-Unicode%2016.0-FBBC04?style=flat-square)
@@ -20,7 +20,7 @@
 
 ## 项目简介
 
-**Boo-board** 是一个从零训练超小参数语言模型、主打**端侧完全离线低延迟推理**与**个人用语习惯自适应**的输入法项目。整个端侧资源包预算控制在 **80–100 MB** 上限内（当前 V2 离线资产包压缩后约 **25.1 MB**，核心模型仅 **15.61 MB**），当前已完成并持续迭代 **Android 客户端（`v0.5.6-booboard`）**，后续将向 macOS 与 Windows 扩展。
+**Boo-board** 是一个从零训练超小参数语言模型、主打**端侧完全离线低延迟推理**与**个人用语习惯自适应**的输入法项目。整个端侧资源包预算控制在 **80–100 MB** 上限内（当前 V2 离线资产包压缩后约 **25.1 MB**，核心模型仅 **15.61 MB**），当前已完成并持续迭代 **Android 客户端（`v2.0.0`）**，后续将向 macOS 与 Windows 扩展。
 
 与依赖云端重度大模型预测或固定静态词库的常规方案不同，Boo-board 采用**「本地统计召回 + 端侧 12.6M 神经网络异步重排 + 本地私有词频自学习」**架构：保证每次敲击微秒级响应，同时让个人高频词、群聊梗与固定搭配离线留存在用户自己设备中。
 
@@ -99,12 +99,11 @@ flowchart LR
 
 ## 安装与使用指引
 
-### 方式一：直接安装 GitHub Actions 编译好的 APK（最快捷）
+### 方式一：直接下载 GitHub Releases 正式版 APK（推荐）
 
-1. 打开本仓库的 [Build Boo-board Android APK](https://github.com/Alexlooking/Boo-board/actions/workflows/build-android-apk.yml) 工作流页面，点击最近一条绿色（`Success`）构建记录。
-2. 滑动到页面底部的 **Artifacts**，下载 `Boo-board-v0.5.6-*` 压缩包并解压出 `.apk` 文件。
-3. 将 `.apk` 发送到 Android 手机（要求 **Android 8.0 / API 26+**，支持 `arm64-v8a` 与 `armeabi-v7a`）完成安装。
-4. 打开手机桌面上的 **Boo-board** 图标，依次点击：
+1. 前往本仓库的 [GitHub Releases 页面](https://github.com/Alexlooking/Boo-board/releases/latest)，下载 **`Boo-board-v2.0.0.apk`**（开发预览包也可在 [Actions 构建页](https://github.com/Alexlooking/Boo-board/actions/workflows/build-android-apk.yml) 底部 Artifacts 获取）。
+2. 将 `.apk` 发送到 Android 手机（要求 **Android 8.0 / API 26+**，支持 `arm64-v8a` 与 `armeabi-v7a`）完成安装。
+3. 打开手机桌面上的 **Boo-board** 图标，依次点击：
    - **第 1 步：在系统设置中勾选启用 Boo-board**
    - **第 2 步：将默认输入法切换为 Boo-board**
    即可在微信等任意输入框中使用。
@@ -174,14 +173,14 @@ Boo-board/
 
 ### 项目路线图
 - [x] **Phase 0–2 · 算法与基座验证**：完成本地 CLI 沙盘、80M 预算内的 12.6M / 26M 模型从零预训练与 INT8 量化导出。
-- [x] **Phase 3 · Android 端侧客户端（`v0.5.6-booboard`）**：完成仿 Gboard 5 行布局、模糊音/简拼、单字组词记忆、小窗自动悬浮与比例缩放、Unicode 16.0 全量 Emoji、离线自定义模型/词库导入与 `.tsv` 备份、Markdown 诊断报告导出与固定签名 CI。
+- [x] **Phase 3 · Android 端侧客户端（`v2.0.0`）**：完成仿 Gboard 5 行布局、模糊音/简拼、单字组词记忆、小窗自动悬浮与比例缩放、Unicode 16.0 全量 Emoji、离线自定义模型/词库导入与 `.tsv` 备份、Markdown 诊断报告导出与固定签名 CI。
 - [ ] **Phase 4 · macOS 桌面客户端**：基于 `InputMethodKit` 构建，直接复用同一套 12.6M ONNX 模型、全拼/二元组词库与个人 `.tsv` 词表。
 - [ ] **Phase 5 · 离线优先多端异步同步**：设计端对端加密（E2EE）的 CRDT OpLog + 混合逻辑时钟（HLC）同步协议，在弱网下异步合并手机与电脑端的个人词频记忆。
 - [ ] **Phase 6 · Windows 桌面客户端**：基于 TSF（Text Services Framework）实现相同词库与推理引擎接入。
 
 ### 已知局限（客观说明）
 1. **冷启动初始化耗时**：Android 端首次激活服务载入全量词库、Bigram 与 ONNX 会话约需 **3.3 秒**，后续驻留后台无需重复加载。
-2. **小窗识别的系统差异**：小窗自动切换悬浮依赖系统提供的自由窗口属性及应用回传的 `CursorAnchorInfo` 缩放矩阵；不同品牌/版本系统的实现存在差异，如遇个别小窗场景未自动触发，可复制设置页中的诊断日志（`WinDetect` 记录）进行规则适配。
+2. **小窗识别的系统差异**：小窗自动切换悬浮依赖系统提供的自由窗口属性及应用回传的 `CursorAnchorInfo` 缩放矩阵；不同品牌/版本系统的实现存在差异，如遇个别小窗场景未自动触发，可导出或分享设置页中的 `.md` 诊断日志（`WinDetect` 记录）进行规则适配。
 3. **可选联网补全的边界**：联网生僻词联想依赖第三方公开接口与网络通畅性；离线环境下会自动静音降级为纯本地解码与单字拼词。
 
 如需查看更完整的端侧量化选型依据与多端 CRDT 同步方案设计，请参阅 [PROJECT_DESIGN.md](PROJECT_DESIGN.md)。
