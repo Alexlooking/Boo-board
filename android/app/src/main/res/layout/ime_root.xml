@@ -95,6 +95,23 @@
                 android:paddingBottom="10dp">
 
                 <FrameLayout
+                    android:id="@+id/floatingTopBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="18dp"
+                    android:clickable="true"
+                    android:focusable="false"
+                    android:visibility="gone">
+
+                    <View
+                        android:layout_width="36dp"
+                        android:layout_height="4dp"
+                        android:layout_gravity="center"
+                        android:alpha="0.45"
+                        android:background="@drawable/bg_float_pill" />
+                </FrameLayout>
+
+                <FrameLayout
+                    android:id="@+id/stripContainer"
                     android:layout_width="match_parent"
                     android:layout_height="52dp"
                     android:background="@color/ime_strip_bg">
@@ -178,7 +195,7 @@
                     </LinearLayout>
 
                     <LinearLayout android:id="@+id/resizePanel" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/ime_bg" android:gravity="center" android:orientation="vertical" android:padding="12dp" android:visibility="gone">
-                        <TextView android:id="@+id/resizeDragBar" android:layout_width="match_parent" android:layout_height="44dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="≡ 上下拖动此条实时调整键盘高度 ↕" android:textColor="@color/ime_accent_bg" android:textSize="13sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/resizeDragBar" android:layout_width="match_parent" android:layout_height="44dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="≡ 上下拖动此条实时调整大小 ↕" android:textColor="@color/ime_accent_bg" android:textSize="13sp" android:textStyle="bold" />
                         <TextView android:id="@+id/tvResizeInfo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:text="当前高度: 284 dp" android:textColor="@color/ime_text_primary" android:textSize="15sp" />
                         <LinearLayout android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginTop="14dp" android:gravity="center" android:orientation="horizontal">
                             <TextView android:id="@+id/btnHeightMinus" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="-16" android:textColor="@color/ime_text_primary" android:textSize="15sp" />
@@ -201,7 +218,8 @@
                     </LinearLayout>
 
                     <LinearLayout android:id="@+id/emojiPanel" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/ime_bg" android:orientation="vertical" android:padding="4dp" android:visibility="gone">
-                        <LinearLayout android:id="@+id/emojiTabRow" android:layout_width="match_parent" android:layout_height="34dp" android:orientation="horizontal" />
+                        <LinearLayout android:id="@+id/emojiTabRow" android:layout_width="match_parent" android:layout_height="36dp" android:orientation="horizontal" />
+                        <LinearLayout android:id="@+id/emojiVariantBar" android:layout_width="match_parent" android:layout_height="42dp" android:layout_marginVertical="2dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:orientation="horizontal" android:paddingHorizontal="6dp" android:visibility="gone" />
                         <androidx.recyclerview.widget.RecyclerView android:id="@+id/rvEmoji" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
                         <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp">
                             <TextView android:id="@+id/btnEmojiBack" android:layout_width="64dp" android:layout_height="30dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="ABC" android:textColor="@color/ime_text_primary" android:textSize="13sp" />
@@ -211,9 +229,10 @@
                     </LinearLayout>
                 </FrameLayout>
 
-                <LinearLayout android:id="@+id/floatingDragBar" android:layout_width="match_parent" android:layout_height="28dp" android:background="@color/ime_strip_bg" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="10dp" android:visibility="gone">
-                    <TextView android:id="@+id/tvFloatDragHandle" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="≡ 按住此处拖动悬浮位置" android:textColor="@color/ime_text_secondary" android:textSize="11.5sp" />
-                    <TextView android:id="@+id/btnExitFloat" android:layout_width="wrap_content" android:layout_height="22dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:paddingHorizontal="8dp" android:text="退出悬浮" android:textColor="@color/ime_accent_bg" android:textSize="11sp" />
+                <LinearLayout android:id="@+id/floatingDragBar" android:layout_width="match_parent" android:layout_height="32dp" android:background="@color/ime_strip_bg" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="8dp" android:visibility="gone">
+                    <TextView android:id="@+id/btnExitFloat" android:layout_width="wrap_content" android:layout_height="24dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:paddingHorizontal="9dp" android:text="还原" android:textColor="@color/ime_accent_bg" android:textSize="11sp" />
+                    <TextView android:id="@+id/tvFloatDragHandle" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:text="≡ 拖动 · 100%" android:textColor="@color/ime_text_secondary" android:textSize="11.5sp" />
+                    <TextView android:id="@+id/btnFloatResizeHandle" android:layout_width="48dp" android:layout_height="26dp" android:background="@drawable/bg_panel_tile" android:gravity="center" android:text="⤡" android:textColor="@color/ime_accent_bg" android:textSize="15sp" android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

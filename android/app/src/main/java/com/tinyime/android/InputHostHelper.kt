@@ -79,6 +79,7 @@ object InputHostHelper {
             val top = (outInsets.contentTopInsets + tabHeightPx).coerceAtMost(decorH)
             outInsets.contentTopInsets = top
             outInsets.visibleTopInsets = top
+            outInsets.touchableRegion.setEmpty()
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_VISIBLE
         }
     }

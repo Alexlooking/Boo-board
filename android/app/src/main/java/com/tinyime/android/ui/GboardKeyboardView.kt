@@ -94,12 +94,14 @@ class GboardKeyboardView @JvmOverloads constructor(
     fun setLayout(newRows: List<List<KeySpec>>) {
         rows = newRows
         drawnKeys = painter.buildKeyRects(rows, width, height)
+        previewOverlay?.setUiScale(painter.uiScale)
         invalidate()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         drawnKeys = painter.buildKeyRects(rows, w, h)
+        previewOverlay?.setUiScale(painter.uiScale)
     }
 
     override fun onDraw(canvas: Canvas) {

@@ -1,9 +1,11 @@
 package com.tinyime.android
 
 import android.content.*
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.inputmethodservice.InputMethodService
 import android.view.*
+import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.TextView
 import androidx.recyclerview.widget.*
@@ -70,7 +72,8 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         val pc = panelController ?: return
         val decorH = window?.window?.decorView?.height ?: 0
         InputHostHelper.applyImeInsets(
-            outInsets, decorH, pc.isFloating(), pc.getFloatingCardRectInWindow(tmpFloatRect), tmpFloatRect, pc.composingTabHeightPx()
+            outInsets, decorH, pc.isFloating(),
+            pc.getFloatingCardRectInWindow(tmpFloatRect), tmpFloatRect, pc.composingTabHeightPx()
         )
     }
 
@@ -93,13 +96,12 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         panelController = KeyboardPanelController(
             root = root, context = themedCtx, prefs = prefs,
             onCommitText = { commitCurrentOrDirect(it) }, onBackspace = { handleBackspace() },
-            onToggleTrad = { toggleTraditional() },
-            onOpenSettings = { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
-            onFilterChanged = { refreshExpandedList() }, onLayoutChanged = { window?.window?.decorView?.requestLayout() }
+            onToggleTrad = { toggleTraditional() }, onFilterChanged = { refreshExpandedList() },
+            onOpenSettings = { openSettings() }, onLayoutChanged = { window?.window?.decorView?.requestLayout() }
         )
         root.findViewById<View>(R.id.btnTradToggle).setOnClickListener { toggleTraditional() }
         root.findViewById<View>(R.id.btnLangMode).setOnClickListener { toggleZhEn() }
-        root.findViewById<View>(R.id.btnSettings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        root.findViewById<View>(R.id.btnSettings).setOnClickListener { openSettings() }
         root.findViewById<View>(R.id.btnHideKeyboard).setOnClickListener { requestHideSelf(0) }
         panelController?.captureClipboard(clipManager); applyUserPrefs(); refreshKeyboardUi(); updateModelBadge()
         return root
@@ -114,8 +116,25 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         TinyLog.i("IME", "StartInput pkg=$newPkg restart=$restarting keep=$keep rem=${session.remainingText().length}")
         if (!keep) { rescoreJob?.cancel(); cloudJob?.cancel(); session.clear(); currentCandidates = emptyList() }
         page = KeyboardPage.ALPHA; shifted = false
-        panelController?.apply { showPanel(ActivePanel.KEYBOARD); reloadFromPrefs(); captureClipboard(clipManager) }
+        val winSig = SmallWindowDetector.detectImmediate(this, info)
+        panelController?.apply {
+            showPanel(ActivePanel.KEYBOARD); reloadFromPrefs(applyNow = false)
+            onInputStart(winSig.isSmallWindow, winSig.editorCenterX, !keep); captureClipboard(clipManager)
+        }
+        SmallWindowDetector.requestCursorUpdatesSafely(currentInputConnection)
         applyUserPrefs(); refreshKeyboardUi(); updateCandidateUi(); updateModelBadge()
+    }
+
+    override fun onUpdateCursorAnchorInfo(cursorAnchorInfo: CursorAnchorInfo) {
+        super.onUpdateCursorAnchorInfo(cursorAnchorInfo)
+        SmallWindowDetector.detectFromCursor(this, cursorAnchorInfo, currentInputEditorInfo)?.let {
+            panelController?.onCursorSmallWindowUpdate(it.isSmallWindow, it.editorCenterX)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        panelController?.onDisplayConfigChanged()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -166,34 +185,22 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
             currentCandidates = listOf(CandidateItem(lockedDisp, session.lockedCanonical(), 10f, 0, isUserExact = true))
             updateCandidateUi(); return
         }
-        val fast = engine.decodeFast(
-            rem,
-            langMode,
-            isSecureInput,
-            prefs.getBoolean("fuzzy_pinyin", true),
-            prefs.getBoolean("fuzzy_ln_fh", false)
-        )
+        val fast = engine.decodeFast(rem, langMode, isSecureInput, prefs.getBoolean("fuzzy_pinyin", true), prefs.getBoolean("fuzzy_ln_fh", false))
         currentCandidates = fast; updateCandidateUi()
         if (!isSecureInput && langMode != InputLangMode.EN) launchAsyncRefiners(rem, lockedDisp, fast)
     }
 
     private fun launchAsyncRefiners(rem: String, lockedDisp: String, fast: List<CandidateItem>) {
-        if (prefs.getBoolean("neural_rerank", true) && rem.length >= 4 && fast.size > 1) {
-            rescoreJob = serviceScope.launch {
-                delay(85L); if (session.remainingText() != rem) return@launch
-                val ctx = (lockedDisp + runCatching { currentInputConnection?.getTextBeforeCursor(8, 0)?.toString().orEmpty() }.getOrDefault("")).takeLast(8)
-                val reranked = engine.rescoreAsync(fast, rem, langMode, ctx, isSecureInput, true, 160L)
-                if (reranked != null && session.remainingText() == rem) { currentCandidates = reranked; updateCandidateUi() }
-            }
+        if (prefs.getBoolean("neural_rerank", true) && rem.length >= 4 && fast.size > 1) rescoreJob = serviceScope.launch {
+            delay(85L); if (session.remainingText() != rem) return@launch
+            val ctx = (lockedDisp + runCatching { currentInputConnection?.getTextBeforeCursor(8, 0)?.toString().orEmpty() }.getOrDefault("")).takeLast(8)
+            val reranked = engine.rescoreAsync(fast, rem, langMode, ctx, isSecureInput, true, 160L)
+            if (reranked != null && session.remainingText() == rem) { currentCandidates = reranked; updateCandidateUi() }
         }
-        if (prefs.getBoolean("cloud_search", true) && rem.length >= 2) {
-            cloudJob = serviceScope.launch {
-                delay(240L)
-                val cloud = engine.fetchCloudAsync(rem, langMode, isSecureInput, true)
-                if (cloud.isNotEmpty() && session.remainingText() == rem) {
-                    currentCandidates = ComposingSession.mergeCloudCandidates(currentCandidates, cloud); updateCandidateUi()
-                }
-            }
+        if (prefs.getBoolean("cloud_search", true) && rem.length >= 2) cloudJob = serviceScope.launch {
+            delay(240L)
+            val cloud = engine.fetchCloudAsync(rem, langMode, isSecureInput, true)
+            if (cloud.isNotEmpty() && session.remainingText() == rem) { currentCandidates = ComposingSession.mergeCloudCandidates(currentCandidates, cloud); updateCandidateUi() }
         }
     }
 
@@ -208,12 +215,8 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         val disp = if (langMode == InputLangMode.ZH_HANT) engine.openCc.convert(done.fullCanonical) else done.fullCanonical
         currentInputConnection?.commitText(disp, 1)
         lastCommitPinyin = done.fullPinyin; lastCommitCanonical = done.fullCanonical; lastCommitAtMs = System.currentTimeMillis()
-        engine.recordCommit(
-            done.fullPinyin,
-            done.fullCanonical,
-            isSecureInput,
-            if (done.fullCanonical.length >= 2 && (done.isMultiStep || done.isCloud)) 3 else 1
-        )
+        val boost = if (done.fullCanonical.length >= 2 && (done.isMultiStep || done.isCloud)) 3 else 1
+        engine.recordCommit(done.fullPinyin, done.fullCanonical, isSecureInput, boost)
         currentCandidates = emptyList()
         panelController?.apply { setSingleCharFilter(false); if (activePanel == ActivePanel.EXPANDED) showPanel(ActivePanel.KEYBOARD) }
         updateCandidateUi()
@@ -280,6 +283,8 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         keyboardView?.setLayout(rows)
     }
 
+    private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
     private fun updateModelBadge() { tvModelBadge?.text = InputHostHelper.resolveBadge(isSecureInput, engine.isInitialized, engine.getMetrics()) }
 
     private fun applyUserPrefs() {
@@ -287,8 +292,5 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         keyboardView?.popupEnabled = prefs.getBoolean("popup_enabled", true)
     }
 
-    override fun onDestroy() {
-        runCatching { clipManager?.removePrimaryClipChangedListener(clipListener) }
-        serviceScope.cancel(); super.onDestroy()
-    }
+    override fun onDestroy() { runCatching { clipManager?.removePrimaryClipChangedListener(clipListener) }; serviceScope.cancel(); super.onDestroy() }
 }

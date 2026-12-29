@@ -23,8 +23,8 @@ class KeyPreviewOverlayView @JvmOverloads constructor(
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val bubbleRect = RectF()
     private val cornerR = 10f * resources.displayMetrics.density
-    private val bubbleW = 46f * resources.displayMetrics.density
-    private val bubbleH = 50f * resources.displayMetrics.density
+    private var bubbleW = 46f * resources.displayMetrics.density
+    private var bubbleH = 50f * resources.displayMetrics.density
     private val marginPx = 4f * resources.displayMetrics.density
 
     private var activeLabel: String = ""
@@ -38,6 +38,14 @@ class KeyPreviewOverlayView @JvmOverloads constructor(
         textPaint.color = ContextCompat.getColor(context, R.color.ime_text_primary)
         textPaint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textPaint.textSize = 26f * resources.displayMetrics.scaledDensity
+    }
+
+    fun setUiScale(scale: Float) {
+        val s = scale.coerceIn(0.68f, 1.0f)
+        val dm = resources.displayMetrics
+        bubbleW = 46f * dm.density * s
+        bubbleH = 50f * dm.density * s
+        textPaint.textSize = 26f * dm.scaledDensity * s
     }
 
     fun show(label: String, anchorLeft: Float, anchorTop: Float, anchorRight: Float) {

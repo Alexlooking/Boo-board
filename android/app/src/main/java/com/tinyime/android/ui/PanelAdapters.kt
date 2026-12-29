@@ -9,7 +9,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.tinyime.android.R
 
 /**
- * RecyclerView adapters for Gboard-style Clipboard cards and Emoji grid tiles.
+ * RecyclerView adapter for Gboard-style Clipboard cards.
  */
 class ClipboardAdapter(
     private val onPaste: (ClipEntry) -> Unit,
@@ -46,33 +46,6 @@ class ClipboardAdapter(
         holder.itemView.setOnClickListener { onPaste(item) }
         holder.btnPin.setOnClickListener { onPin(item) }
         holder.btnDelete.setOnClickListener { onDelete(item) }
-    }
-
-    override fun getItemCount(): Int = items.size
-}
-
-class EmojiAdapter(
-    private val onPick: (String) -> Unit
-) : RecyclerView.Adapter<EmojiAdapter.VH>() {
-
-    private var items: List<String> = emptyList()
-
-    fun submitList(newItems: List<String>) {
-        items = newItems
-        notifyDataSetChanged()
-    }
-
-    class VH(val tv: TextView) : RecyclerView.ViewHolder(tv)
-
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        val tv = LayoutInflater.from(parent.context).inflate(R.layout.item_emoji, parent, false) as TextView
-        return VH(tv)
-    }
-
-    override fun onBindViewHolder(holder: VH, position: Int) {
-        val emoji = items[position]
-        holder.tv.text = emoji
-        holder.tv.setOnClickListener { onPick(emoji) }
     }
 
     override fun getItemCount(): Int = items.size

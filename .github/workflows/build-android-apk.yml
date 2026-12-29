@@ -102,14 +102,15 @@ jobs:
           for req in tinyime_fast12m_int8.onnx vocab_8192.json lexicon_zh_clean.tsv.gzbin bigram_zh.tsv.gzbin lexicon_en.tsv.gzbin opencc_s2tw.tsv.gzbin; do
             unzip -l "$APK_RAW" | grep -q "assets/tinyime/$req" || { echo "::error::APK missing assets/tinyime/$req"; exit 1; }
           done
+          unzip -l "$APK_RAW" | grep -q "assets/emoji/unicode_emoji.tsv" || { echo "::error::APK missing assets/emoji/unicode_emoji.tsv"; exit 1; }
           SHORT_SHA=$(git rev-parse --short=7 HEAD)
-          OUT_NAME="Boo-board-v0.5.4-${SHORT_SHA}.apk"
+          OUT_NAME="Boo-board-v0.5.5-${SHORT_SHA}.apk"
           cp "$APK_RAW" "android/app/build/outputs/apk/debug/${OUT_NAME}"
           echo "APK_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Boo-board-v0.5.4-${{ github.run_number }}
+          name: Boo-board-v0.5.5-${{ github.run_number }}
           path: android/app/build/outputs/apk/debug/${{ env.APK_NAME }}
           retention-days: 30

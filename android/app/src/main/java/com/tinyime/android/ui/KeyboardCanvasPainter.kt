@@ -17,6 +17,10 @@ internal class KeyboardCanvasPainter(context: Context) {
     private var scaledDensity = context.resources.displayMetrics.scaledDensity
     private val keyTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
+    var uiScale: Float = 1f
+        private set
+    private var textScale: Float = 1f
+
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shadowRect = RectF()
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -72,16 +76,22 @@ internal class KeyboardCanvasPainter(context: Context) {
 
     fun buildKeyRects(rows: List<List<KeySpec>>, width: Int, height: Int): List<DrawnKey> {
         if (width <= 0 || height <= 0 || rows.isEmpty()) return emptyList()
+        uiScale = minOf(width / dp(390f), height / dp(260f)).coerceIn(0.54f, 1.0f)
+        textScale = (0.26f + 0.74f * uiScale).coerceIn(0.62f, 1.0f)
+        subPaint.textSize = sp(11.5f) * textScale
+        spacePaint.textSize = sp(15f) * textScale
+
         val out = ArrayList<DrawnKey>(52)
-        val padH = dp(4f)
-        val padTop = dp(5f)
-        val padBottom = dp(5f)
+        val gapH = hGap * uiScale.coerceAtLeast(0.64f)
+        val gapV = vGap * uiScale.coerceAtLeast(0.60f)
+        val padH = dp(4f) * uiScale.coerceAtLeast(0.70f)
+        val padV = dp(5f) * uiScale.coerceAtLeast(0.65f)
         val rowCount = rows.size
         val hasTopNum = rowCount == 5
         val rowWeightSum = if (hasTopNum) 0.86f + (rowCount - 1) else rowCount.toFloat()
-        val unitRowH = (height - padTop - padBottom - vGap * (rowCount - 1)) / rowWeightSum
+        val unitRowH = (height - padV * 2f - gapV * (rowCount - 1)) / rowWeightSum
 
-        var curY = padTop
+        var curY = padV
         for (rIdx in rows.indices) {
             val row = rows[rIdx]
             val rh = if (hasTopNum && rIdx == 0) unitRowH * 0.86f else unitRowH
@@ -89,25 +99,27 @@ internal class KeyboardCanvasPainter(context: Context) {
             val usableW = width - padH * 2f
             val isMid = (hasTopNum && rIdx == 2 && row.size == 9) || (!hasTopNum && rIdx == 1 && row.size == 9)
             val extraMargin = if (isMid) (usableW / 10f) * 0.5f else 0f
-            val unitW = (usableW - extraMargin * 2f - hGap * (row.size - 1)) / totalWeight
+            val unitW = (usableW - extraMargin * 2f - gapH * (row.size - 1)) / totalWeight
             var curX = padH + extraMargin
             for (spec in row) {
                 val kw = unitW * spec.weight
                 out.add(DrawnKey(spec, RectF(curX, curY, curX + kw, curY + rh)))
-                curX += kw + hGap
+                curX += kw + gapH
             }
-            curY += rh + vGap
+            curY += rh + gapV
         }
         return out
     }
 
     fun drawKeys(canvas: Canvas, drawnKeys: List<DrawnKey>, isPressed: (DrawnKey) -> Boolean) {
-        val shadowDy = dp(1.2f)
+        val shadowDy = dp(1.2f) * uiScale.coerceAtLeast(0.70f)
+        val effCorner = cornerR * uiScale.coerceAtLeast(0.68f)
+        val iconDensity = density * textScale
         for (dk in drawnKeys) {
             val pressed = isPressed(dk)
             val spec = dk.spec
             val r = dk.rect
-            val radius = if (spec.isPill) r.height() / 2f else cornerR
+            val radius = if (spec.isPill) r.height() / 2f else effCorner
             if (!pressed) {
                 keyPaint.color = colKeyShadow
                 shadowRect.set(r.left, r.top + shadowDy, r.right, r.bottom + shadowDy)
@@ -124,30 +136,31 @@ internal class KeyboardCanvasPainter(context: Context) {
             canvas.drawRoundRect(r, radius, radius, keyPaint)
 
             if (spec.icon != KeyIcon.NONE) {
-                KeyboardIconPainter.draw(canvas, spec.icon, r, if (spec.isAccent) colAccentFg else colPrimary, density)
+                KeyboardIconPainter.draw(canvas, spec.icon, r, if (spec.isAccent) colAccentFg else colPrimary, iconDensity)
             } else if (spec.action == KeyAction.SPACE) {
                 spacePaint.color = colCandidate
                 val y = r.centerY() - (spacePaint.descent() + spacePaint.ascent()) / 2f
                 canvas.drawText(spec.label, r.centerX(), y, spacePaint)
             } else {
-                drawKeyLabel(canvas, spec, r)
+                drawKeyLabel(canvas, spec, r, iconDensity)
             }
         }
     }
 
-    private fun drawKeyLabel(canvas: Canvas, spec: KeySpec, r: RectF) {
+    private fun drawKeyLabel(canvas: Canvas, spec: KeySpec, r: RectF, iconDensity: Float) {
         textPaint.color = if (spec.isAccent) colAccentFg else colPrimary
-        textPaint.textSize = when {
+        val baseSp = when {
             spec.label.length >= 2 -> sp(15.5f)
             spec.isFunc -> sp(21f)
             spec.label.length == 1 && spec.label[0].isDigit() -> sp(23.5f)
             spec.label.length == 1 && spec.label[0].isUpperCase() -> sp(23f)
             else -> sp(25.5f)
         }
+        textPaint.textSize = baseSp * textScale
         val yOffset = when {
-            spec.isFunc && spec.subHint == "☺" -> dp(5.5f)
-            spec.isFunc && spec.subHint.isNotEmpty() -> dp(5f)
-            spec.subHint.isNotEmpty() -> dp(2.5f)
+            spec.isFunc && spec.subHint == "☺" -> dp(5.5f) * uiScale
+            spec.isFunc && spec.subHint.isNotEmpty() -> dp(5f) * uiScale
+            spec.subHint.isNotEmpty() -> dp(2.5f) * uiScale
             else -> 0f
         }
         val y = r.centerY() + yOffset - (textPaint.descent() + textPaint.ascent()) / 2f
@@ -155,13 +168,15 @@ internal class KeyboardCanvasPainter(context: Context) {
         if (spec.subHint.isNotEmpty()) {
             subPaint.color = colSecondary
             if (spec.isFunc && spec.subHint == "☺") {
-                KeyboardIconPainter.drawMiniSmiley(canvas, r.centerX(), r.top + dp(12.5f), dp(5.2f), colSecondary, density)
+                KeyboardIconPainter.drawMiniSmiley(
+                    canvas, r.centerX(), r.top + dp(12.5f) * uiScale, dp(5.2f) * textScale, colSecondary, iconDensity
+                )
             } else if (spec.isFunc) {
                 subPaint.textAlign = Paint.Align.CENTER
-                canvas.drawText(spec.subHint, r.centerX(), r.top + dp(13.5f), subPaint)
+                canvas.drawText(spec.subHint, r.centerX(), r.top + dp(13.5f) * uiScale, subPaint)
                 subPaint.textAlign = Paint.Align.RIGHT
             } else {
-                canvas.drawText(spec.subHint, r.right - dp(4.5f), r.top + dp(13f), subPaint)
+                canvas.drawText(spec.subHint, r.right - dp(4.5f) * uiScale, r.top + dp(13f) * uiScale, subPaint)
             }
         }
     }
