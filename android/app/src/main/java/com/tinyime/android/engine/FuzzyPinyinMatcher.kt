@@ -1,5 +1,7 @@
 package com.tinyime.android.engine
 
+import android.util.LruCache
+
 /**
  * Syllable-aware fuzzy Pinyin normalizer (zh/z, ch/c, sh/s, an/ang, en/eng, in/ing,
  * optional l/n/f/h/r) and Mandarin initials extractor for 简拼 abbreviations.
@@ -32,6 +34,8 @@ object FuzzyPinyinMatcher {
 
     private val FUZZY_EXTRA_SYLLABLES: Set<String> = VALID_SYLLABLES + setOf("din", "tin")
     private val FUZZY_FALLBACK_ENDINGS = Regex("(ang|eng|ing)(?=$|[^aeiou])")
+    private val fuzzyKeyCache = LruCache<String, String>(512)
+    private val splitCache = LruCache<String, List<String>>(256)
 
     fun splitSyllables(
         py: String,
@@ -100,19 +104,25 @@ object FuzzyPinyinMatcher {
     }
 
     fun normalizeFuzzyKey(py: String): String {
+        if (!py.contains('h') && !py.contains('g')) return py
+        fuzzyKeyCache.get(py)?.let { return it }
         val syls = splitBest(py)
-        if (syls.isNotEmpty()) {
-            return buildString(py.length) {
-                for (s in syls) append(normalizeSyllable(s))
-            }
+        val res = if (syls.isNotEmpty()) {
+            buildString(py.length) { for (s in syls) append(normalizeSyllable(s)) }
+        } else {
+            py.replace("zh", "z").replace("ch", "c").replace("sh", "s")
+                .replace(FUZZY_FALLBACK_ENDINGS) { it.value.dropLast(1) }
         }
-        return py
-            .replace("zh", "z").replace("ch", "c").replace("sh", "s")
-            .replace(FUZZY_FALLBACK_ENDINGS) { it.value.dropLast(1) }
+        if (py.length <= 32) fuzzyKeyCache.put(py, res)
+        return res
     }
 
-    fun splitBest(py: String): List<String> =
-        splitSyllables(py, -1, VALID_SYLLABLES).ifEmpty { splitSyllables(py, -1, FUZZY_EXTRA_SYLLABLES) }
+    fun splitBest(py: String): List<String> {
+        splitCache.get(py)?.let { return it }
+        val res = splitSyllables(py, -1, VALID_SYLLABLES).ifEmpty { splitSyllables(py, -1, FUZZY_EXTRA_SYLLABLES) }
+        if (py.length <= 32) splitCache.put(py, res)
+        return res
+    }
 
     fun expandWordLnFhVariants(py: String, maxVariants: Int = 6): List<String> {
         val syls = splitBest(py)

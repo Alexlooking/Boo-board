@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -121,8 +123,8 @@ jobs:
             OUT_NAME="Boo-board-${{ github.ref_name }}.apk"
             ARTIFACT_NAME="Boo-board-${{ github.ref_name }}-${{ github.run_number }}"
           else
-            OUT_NAME="Boo-board-v2.1.0-${SHORT_SHA}.apk"
-            ARTIFACT_NAME="Boo-board-v2.1.0-${{ github.run_number }}"
+            OUT_NAME="Boo-board-v2.2.0-${SHORT_SHA}.apk"
+            ARTIFACT_NAME="Boo-board-v2.2.0-${{ github.run_number }}"
           fi
           cp "$APK_RAW" "android/app/build/outputs/apk/debug/${OUT_NAME}"
           echo "APK_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
@@ -167,9 +169,10 @@ jobs:
             echo "- 文件名：\`${{ env.APK_NAME }}\`"
             echo "- 文件大小：\`${APK_SIZE_MB} MB\`"
             echo "- SHA-256：\`${APK_SHA256}\`"
-            if [ "$TAG_NAME" != "v2.0.0" ]; then
+            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || echo "v2.0.0")
+            if [ "$TAG_NAME" != "$PREV_TAG" ]; then
               echo ""
-              echo "**完整提交对比**：https://github.com/Alexlooking/Boo-board/compare/v2.0.0...${TAG_NAME}"
+              echo "**完整提交对比**：https://github.com/Alexlooking/Boo-board/compare/${PREV_TAG}...${TAG_NAME}"
             fi
           } > /tmp/release_notes.md
           if gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1; then

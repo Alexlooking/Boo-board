@@ -2,10 +2,12 @@ package com.tinyime.android.ui
 
 import android.graphics.Typeface
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.tinyime.android.R
 import com.tinyime.android.engine.CandidateItem
@@ -16,23 +18,79 @@ class CandidateAdapter(
 ) : RecyclerView.Adapter<CandidateAdapter.VH>() {
 
     private var items: List<CandidateItem> = emptyList()
+    private var attachedRv: RecyclerView? = null
+    private var isTouchActive: Boolean = false
+    private var pendingItems: List<CandidateItem>? = null
     private val tfMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val tfRegular: Typeface = Typeface.SANS_SERIF
 
-    fun submitList(newItems: List<CandidateItem>) {
-        items = newItems
-        notifyDataSetChanged()
+    fun attachTo(rv: RecyclerView) {
+        attachedRv = rv
+        rv.itemAnimator = null
+        rv.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+            override fun onInterceptTouchEvent(view: RecyclerView, e: MotionEvent): Boolean {
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> isTouchActive = true
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        isTouchActive = false
+                        view.post { flushPendingIfIdle() }
+                    }
+                }
+                return false
+            }
+        })
     }
 
-    class VH(root: View) : RecyclerView.ViewHolder(root) {
+    fun submitList(newItems: List<CandidateItem>, immediate: Boolean = true) {
+        if (!immediate && isTouchActive) {
+            pendingItems = newItems
+            return
+        }
+        if (immediate) pendingItems = null
+        if (items == newItems) return
+        val oldList = items
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldList.size
+            override fun getNewListSize(): Int = newItems.size
+            override fun areItemsTheSame(oldPos: Int, newPos: Int): Boolean {
+                val o = oldList[oldPos]; val n = newItems[newPos]
+                return o.canonical == n.canonical && o.isCloud == n.isCloud
+            }
+            override fun areContentsTheSame(oldPos: Int, newPos: Int): Boolean {
+                val o = oldList[oldPos]; val n = newItems[newPos]
+                return o.display == n.display && o.consumedLen == n.consumedLen && (oldPos == 0) == (newPos == 0)
+            }
+        })
+        items = newItems
+        diff.dispatchUpdatesTo(this)
+        if (immediate && newItems.isNotEmpty()) {
+            attachedRv?.scrollToPosition(0)
+        }
+    }
+
+    private fun flushPendingIfIdle() {
+        if (!isTouchActive) {
+            val next = pendingItems ?: return
+            pendingItems = null
+            submitList(next, immediate = false)
+        }
+    }
+
+    inner class VH(root: View) : RecyclerView.ViewHolder(root) {
         val tv: TextView = root.findViewById(R.id.tvCandidate)
         val divider: View? = root.findViewById(R.id.candDivider)
+
+        init {
+            root.setOnClickListener {
+                val pos = bindingAdapterPosition
+                if (pos in items.indices) onClick(items[pos])
+            }
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val layoutId = if (isGrid) R.layout.item_candidate_grid else R.layout.item_candidate
-        val view = LayoutInflater.from(parent.context).inflate(layoutId, parent, false)
-        return VH(view)
+        return VH(LayoutInflater.from(parent.context).inflate(layoutId, parent, false))
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
@@ -47,7 +105,6 @@ class CandidateAdapter(
             holder.tv.typeface = tfRegular
         }
         holder.divider?.visibility = if (position < items.lastIndex) View.VISIBLE else View.GONE
-        holder.itemView.setOnClickListener { onClick(item) }
     }
 
     override fun getItemCount(): Int = items.size

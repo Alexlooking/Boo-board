@@ -106,7 +106,13 @@
                 android:checked="false"
                 android:text="扩展模糊音（l↔n、f↔h、r↔l）"
                 android:textColor="@color/ime_text_primary" />
-
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchTypoCorrect"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="键盘邻键容错纠错（如 zje→zhe、vu→bu、字母换位）"
+                android:textColor="@color/ime_text_primary" />
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switchTradDefault"
                 android:layout_width="match_parent"
@@ -114,7 +120,6 @@
                 android:checked="false"
                 android:text="默认输出繁体中文（OpenCC s2tw）"
                 android:textColor="@color/ime_text_primary" />
-
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switchHaptic"
                 android:layout_width="match_parent"
@@ -122,7 +127,6 @@
                 android:checked="true"
                 android:text="按键震动反馈"
                 android:textColor="@color/ime_text_primary" />
-
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switchPopup"
                 android:layout_width="match_parent"

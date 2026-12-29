@@ -120,14 +120,15 @@ class ImeEngine(context: Context) {
         mode: InputLangMode,
         isSecure: Boolean,
         fuzzyEnabled: Boolean = true,
-        fuzzyLnFh: Boolean = false
+        fuzzyLnFh: Boolean = false,
+        typoCorrect: Boolean = true
     ): List<CandidateItem> {
         val t0 = System.nanoTime()
         val rawCands = runCatching {
             when (mode) {
                 InputLangMode.EN -> decoder.decodeEnglish(raw, topK = 14)
                 InputLangMode.ZH_HANS, InputLangMode.ZH_HANT ->
-                    decoder.decodePinyin(raw, includeUserDict = !isSecure, beam = 16, fuzzyEnabled = fuzzyEnabled, fuzzyLnFh = fuzzyLnFh)
+                    decoder.decodePinyin(raw, includeUserDict = !isSecure, beam = 16, fuzzyEnabled = fuzzyEnabled, fuzzyLnFh = fuzzyLnFh, typoCorrect = typoCorrect)
             }
         }.onFailure { err ->
             lastError = "Decode: ${err.javaClass.simpleName}: ${err.message}"; TinyLog.e("Engine", "decodeFast error", err)
@@ -175,10 +176,10 @@ class ImeEngine(context: Context) {
 
     suspend fun fetchCloudAsync(rawPinyin: String, mode: InputLangMode, isSecure: Boolean, enableCloud: Boolean): List<CandidateItem> {
         if (!enableCloud || isSecure || mode == InputLangMode.EN || rawPinyin.length < 2) return emptyList()
-        val words = withContext(Dispatchers.IO) { cloudClient.query(rawPinyin) }
-        return words.mapIndexed { idx, w ->
-            val disp = if (mode == InputLangMode.ZH_HANT) openCc.convert(w) else w
-            CandidateItem(disp, w, 20f - idx * 0.1f, rawPinyin.length, isUserExact = false, isCloud = true)
+        val hits = withContext(Dispatchers.IO) { cloudClient.query(rawPinyin) }
+        return hits.mapIndexed { idx, cand ->
+            val disp = if (mode == InputLangMode.ZH_HANT) openCc.convert(cand.word) else cand.word
+            CandidateItem(disp, cand.word, 20f - idx * 0.1f, cand.matchedLen.coerceIn(1, rawPinyin.length), isUserExact = false, isCloud = true)
         }
     }
 

@@ -90,6 +90,7 @@ class SettingsActivity : AppCompatActivity() {
         bindSwitch(R.id.switchCloudSearch, prefs, "cloud_search", true)
         bindSwitch(R.id.switchFuzzyPinyin, prefs, "fuzzy_pinyin", true)
         bindSwitch(R.id.switchFuzzyLnFh, prefs, "fuzzy_ln_fh", false)
+        bindSwitch(R.id.switchTypoCorrect, prefs, "typo_correct", true)
         bindSwitch(R.id.switchTradDefault, prefs, "trad_default", false)
         bindSwitch(R.id.switchHaptic, prefs, "haptic_enabled", true)
         bindSwitch(R.id.switchPopup, prefs, "popup_enabled", true)

@@ -8,19 +8,25 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicInteger
 
+data class CloudCandidate(val word: String, val matchedLen: Int)
+
 /**
  * Privacy-safe dual-provider cloud Pinyin client (Baidu Cloud primary, Google Input Tools fallback).
  * Sends ONLY pure ASCII lowercase pinyin letters; disabled in password/secure fields.
  */
 class CloudPinyinClient {
     private val cacheLock = Any()
-    private val cache = object : LinkedHashMap<String, List<String>>(256, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?): Boolean =
+    private val cache = object : LinkedHashMap<String, List<CloudCandidate>>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<CloudCandidate>>?): Boolean =
             size > 256
     }
 
     private val hits = AtomicInteger(0)
     private val fails = AtomicInteger(0)
+    private val consecutiveFails = AtomicInteger(0)
+
+    @Volatile
+    private var cooldownUntilMs: Long = 0L
 
     @Volatile
     var lastProvider: String = "未触发"
@@ -33,7 +39,7 @@ class CloudPinyinClient {
     val hitCount: Int get() = hits.get()
     val failCount: Int get() = fails.get()
 
-    fun query(rawPinyin: String): List<String> {
+    fun query(rawPinyin: String): List<CloudCandidate> {
         val py = rawPinyin.lowercase().filter { it in 'a'..'z' }
         if (py.length < 2 || py.length > 32) return emptyList()
 
@@ -42,69 +48,93 @@ class CloudPinyinClient {
             return cached
         }
 
+        if (System.currentTimeMillis() < cooldownUntilMs) return emptyList()
+
         val errs = ArrayList<String>(2)
         val baiduHits = runCatching { fetchBaidu(py) }
             .onFailure { errs.add("Baidu:${it.javaClass.simpleName}") }
             .getOrDefault(emptyList())
-        if (baiduHits.isNotEmpty()) {
-            return recordHit(py, baiduHits, "Baidu")
-        }
+        if (baiduHits.isNotEmpty()) return recordHit(py, baiduHits, "Baidu")
 
         val googleHits = runCatching { fetchGoogle(py) }
             .onFailure { errs.add("Google:${it.javaClass.simpleName}") }
             .getOrDefault(emptyList())
-        if (googleHits.isNotEmpty()) {
-            return recordHit(py, googleHits, "Google")
-        }
+        if (googleHits.isNotEmpty()) return recordHit(py, googleHits, "Google")
 
         if (errs.isNotEmpty()) {
             fails.incrementAndGet()
+            if (consecutiveFails.incrementAndGet() >= 3) {
+                cooldownUntilMs = System.currentTimeMillis() + 30_000L
+            }
             lastError = errs.joinToString("; ")
             TinyLog.w("Cloud", "Query '$py' failed: $lastError")
         }
         return emptyList()
     }
 
-    private fun recordHit(py: String, words: List<String>, provider: String): List<String> {
-        val clean = words.distinct().take(2)
-        synchronized(cacheLock) { cache[py] = clean }
+    private fun recordHit(py: String, words: List<CloudCandidate>, provider: String): List<CloudCandidate> {
+        val seen = HashSet<String>(words.size * 2)
+        val sorted = words
+            .sortedByDescending { if (it.matchedLen == py.length) 1 else 0 }
+            .filter { seen.add(it.word) }
+            .take(2)
+        synchronized(cacheLock) { cache[py] = sorted }
         hits.incrementAndGet()
+        consecutiveFails.set(0)
+        cooldownUntilMs = 0L
         lastProvider = provider
         lastError = ""
-        return clean
+        return sorted
     }
 
-    private fun fetchBaidu(py: String): List<String> {
+    private fun fetchBaidu(py: String): List<CloudCandidate> {
         val enc = URLEncoder.encode(py, "UTF-8")
         val url = "https://olime.baidu.com/py?input=$enc&inputtype=py&bg=0&ed=4&result=hanzi&resultcoding=utf-8&ch_en=0&clientinfo=web&version=1"
         val body = httpGet(url)
         val root = JSONObject(body)
         if (root.optString("status") != "T") return emptyList()
         val pairs = root.optJSONArray("result")?.optJSONArray(0) ?: return emptyList()
-        val out = ArrayList<String>(6)
+        val out = ArrayList<CloudCandidate>(6)
         for (i in 0 until pairs.length()) {
             val entry = pairs.optJSONArray(i) ?: continue
             val word = entry.optString(0).trim()
-            val matched = entry.optInt(1, py.length)
-            if (py.length >= 4 && matched < py.length) continue
-            if (isValidCloudWord(word, py)) out.add(word)
+            val rawMatched = entry.optInt(1, -1)
+            if (isValidCloudWord(word, py)) {
+                out.add(CloudCandidate(word, resolveMatchedLen(word, py, rawMatched)))
+            }
         }
         return out
     }
 
-    private fun fetchGoogle(py: String): List<String> {
+    private fun fetchGoogle(py: String): List<CloudCandidate> {
         val enc = URLEncoder.encode(py, "UTF-8")
         val url = "https://inputtools.google.com/request?text=$enc&itc=zh-t-i0-pinyin&num=4&cp=0&cs=1&ie=utf-8&oe=utf-8"
         val body = httpGet(url)
         val arr = JSONArray(body)
         if (arr.optString(0) != "SUCCESS") return emptyList()
-        val cands = arr.optJSONArray(1)?.optJSONArray(0)?.optJSONArray(1) ?: return emptyList()
-        val out = ArrayList<String>(6)
+        val block = arr.optJSONArray(1)?.optJSONArray(0) ?: return emptyList()
+        val cands = block.optJSONArray(1) ?: return emptyList()
+        val matchedArr = block.optJSONObject(3)?.optJSONArray("matched_length")
+        val out = ArrayList<CloudCandidate>(6)
         for (i in 0 until cands.length()) {
             val word = cands.optString(i).trim()
-            if (isValidCloudWord(word, py)) out.add(word)
+            val rawMatched = matchedArr?.optInt(i, -1) ?: -1
+            if (isValidCloudWord(word, py)) {
+                out.add(CloudCandidate(word, resolveMatchedLen(word, py, rawMatched)))
+            }
         }
         return out
+    }
+
+    private fun resolveMatchedLen(word: String, py: String, apiMatched: Int): Int {
+        if (apiMatched in 1 until py.length) return apiMatched
+        if (word.isNotEmpty() && word.all { it in '\u4e00'..'\u9fff' }) {
+            val syls = FuzzyPinyinMatcher.splitBest(py)
+            if (syls.size > word.length) {
+                return syls.take(word.length).sumOf { it.length }.coerceIn(1, py.length)
+            }
+        }
+        return py.length
     }
 
     private fun httpGet(urlStr: String): String {

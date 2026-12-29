@@ -12,9 +12,15 @@ import java.util.concurrent.Executors
 import java.util.zip.GZIPInputStream
 import kotlin.system.measureTimeMillis
 
+data class ExtLookupBundle(
+    val spans: Map<String, List<Pair<String, Float>>>,
+    val fullExact: List<Pair<String, Float>>,
+    val fullFuzzy: List<Pair<String, Float>>
+)
+
 /**
  * L2 read-only SQLite million-word lexicon with bundled asset background unpack,
- * optional local private DB, LRU caching, and native fuzzy-pinyin partition lookups.
+ * optional local private DB, 128MB mmap, LRU caching, and single-pass fuzzy lookup.
  */
 class ExtLexiconDb(context: Context) {
     private val appContext = context.applicationContext
@@ -36,8 +42,7 @@ class ExtLexiconDb(context: Context) {
     @Volatile var lastError: String = ""; private set
     @Volatile var queryCount: Int = 0; private set
 
-    private val fullCache = LruCache<String, Pair<List<Pair<String, Float>>, List<Pair<String, Float>>>>(256)
-    private val spanCache = LruCache<String, Map<String, List<Pair<String, Float>>>>(128)
+    private val bundleCache = LruCache<String, ExtLookupBundle>(256)
     private val latencyWindow = ArrayList<Double>(64)
 
     fun latencyStats(): Pair<Double, Double> {
@@ -109,7 +114,7 @@ class ExtLexiconDb(context: Context) {
         isReady = extDb != null || privDb != null; clearCaches()
     }
 
-    fun clearCaches() { fullCache.evictAll(); spanCache.evictAll() }
+    fun clearCaches() { bundleCache.evictAll() }
 
     private fun openBundledDb(file: File): Boolean = synchronized(openLock) {
         runCatching {
@@ -127,98 +132,80 @@ class ExtLexiconDb(context: Context) {
         }.getOrDefault(false)
     }
 
-    fun lookupFull(py: String, fuzzyEnabled: Boolean, fuzzyLnFh: Boolean): Pair<List<Pair<String, Float>>, List<Pair<String, Float>>> {
-        if (!isReady || py.length !in 3..24) return emptyList<Pair<String, Float>>() to emptyList()
-        val key = "${if (fuzzyEnabled) 1 else 0}:${if (fuzzyLnFh) 1 else 0}:$py"
-        fullCache.get(key)?.let { return it }
-
-        val t0 = System.nanoTime()
-        val exactMap = LinkedHashMap<String, Float>(16)
-        querySingleBoth("ext_words", "py", py, 12, 0f, exactMap, allowPrivate = true)
-
-        val fuzzyMap = LinkedHashMap<String, Float>(16)
-        if (fuzzyEnabled) {
-            val fpy = FuzzyPinyinMatcher.normalizeFuzzyKey(py)
-            querySingleBoth("ext_fuzzy", "fpy", fpy, 10, -1.15f, fuzzyMap, allowPrivate = privHasFuzzy)
-            if (fpy != py) querySingleBoth("ext_words", "py", fpy, 8, -1.15f, fuzzyMap, allowPrivate = true)
-            if (fuzzyLnFh) {
-                val alts = FuzzyPinyinMatcher.expandWordLnFhVariants(py, 6)
-                if (alts.isNotEmpty()) {
-                    queryBatchKeys(extDb, "ext_words", "py", alts, 24, -1.25f) { _, w, sc -> mergeMax(fuzzyMap, w, sc) }
-                    val fAlts = alts.map { FuzzyPinyinMatcher.normalizeFuzzyKey(it) }.filter { it != fpy }.distinct()
-                    if (fAlts.isNotEmpty()) queryBatchKeys(extDb, "ext_fuzzy", "fpy", fAlts, 24, -1.25f) { _, w, sc -> mergeMax(fuzzyMap, w, sc) }
-                }
-            }
-        }
-        val exactList = exactMap.entries.map { it.key to it.value }.sortedByDescending { it.second }
-        val fuzzyList = fuzzyMap.entries.filter { !exactMap.containsKey(it.key) }.map { it.key to it.value }.sortedByDescending { it.second }
-        val res = exactList to fuzzyList
-        recordLatency((System.nanoTime() - t0) / 1_000_000.0); fullCache.put(key, res)
-        return res
-    }
-
-    fun lookupSpansBatch(s: String, fuzzyEnabled: Boolean, fuzzyLnFh: Boolean): Map<String, List<Pair<String, Float>>> {
-        if (!isReady || s.length < 4) return emptyMap()
+    fun lookupDecodeBundle(s: String, fuzzyEnabled: Boolean, fuzzyLnFh: Boolean): ExtLookupBundle {
+        if (!isReady || s.length < 3) return EMPTY_BUNDLE
         val key = "${if (fuzzyEnabled) 1 else 0}:${if (fuzzyLnFh) 1 else 0}:$s"
-        spanCache.get(key)?.let { return it }
-        val spans = collectCandidateSpans(s); if (spans.isEmpty()) return emptyMap()
+        bundleCache.get(key)?.let { return it }
+        val spans = collectCandidateSpans(s)
+        if (spans.isEmpty()) return EMPTY_BUNDLE
 
         val t0 = System.nanoTime()
-        val grouped = HashMap<String, LinkedHashMap<String, Float>>(spans.size * 2)
-        val addSpan: (String, String, Float) -> Unit = { pyK, w, sc -> mergeMax(grouped.getOrPut(pyK) { LinkedHashMap(8) }, w, sc) }
-        queryBatchKeys(extDb, "ext_words", "py", spans, 96, 0f, addSpan)
-        queryBatchKeys(privDb, "ext_words", "py", spans, 48, 0f, addSpan)
+        val exactGrouped = HashMap<String, LinkedHashMap<String, Float>>(spans.size * 2)
+        val fuzzyGrouped = HashMap<String, LinkedHashMap<String, Float>>(spans.size * 2)
+        val addExact: (String, String, Float) -> Unit = { pyK, w, sc -> mergeMax(exactGrouped.getOrPut(pyK) { LinkedHashMap(8) }, w, sc) }
+        queryBatchKeys(extDb, "ext_words", "py", spans, 96, 0f, addExact)
+        queryBatchKeys(privDb, "ext_words", "py", spans, 48, 0f, addExact)
 
         if (fuzzyEnabled) {
             val fpyToOrig = HashMap<String, MutableList<String>>(spans.size)
             for (sp in spans) fpyToOrig.getOrPut(FuzzyPinyinMatcher.normalizeFuzzyKey(sp)) { ArrayList(2) }.add(sp)
             val fKeys = fpyToOrig.keys.toList()
-            val onFuzzy: (String, String, Float) -> Unit = { fk, w, sc -> fpyToOrig[fk]?.forEach { addSpan(it, w, sc) } }
+            val onFuzzy: (String, String, Float) -> Unit = { fk, w, sc ->
+                fpyToOrig[fk]?.forEach { orig -> mergeMax(fuzzyGrouped.getOrPut(orig) { LinkedHashMap(8) }, w, sc) }
+            }
             queryBatchKeys(extDb, "ext_fuzzy", "fpy", fKeys, 96, -1.15f, onFuzzy)
+            if (privHasFuzzy) queryBatchKeys(privDb, "ext_fuzzy", "fpy", fKeys, 48, -1.15f, onFuzzy)
             val normOnly = fKeys.filter { !spans.contains(it) }
             if (normOnly.isNotEmpty()) queryBatchKeys(extDb, "ext_words", "py", normOnly, 48, -1.15f, onFuzzy)
-            if (privHasFuzzy) queryBatchKeys(privDb, "ext_fuzzy", "fpy", fKeys, 48, -1.15f, onFuzzy)
-            if (fuzzyLnFh) {
+            if (fuzzyLnFh && s.length in 3..20) {
                 val alts = FuzzyPinyinMatcher.expandWordLnFhVariants(s, 6)
-                if (alts.isNotEmpty()) queryBatchKeys(extDb, "ext_words", "py", alts, 24, -1.25f) { _, w, sc -> addSpan(s, w, sc) }
+                if (alts.isNotEmpty()) {
+                    val addAlt: (String, String, Float) -> Unit = { _, w, sc -> mergeMax(fuzzyGrouped.getOrPut(s) { LinkedHashMap(8) }, w, sc) }
+                    queryBatchKeys(extDb, "ext_words", "py", alts, 24, -1.25f, addAlt)
+                    val fAlts = alts.map { FuzzyPinyinMatcher.normalizeFuzzyKey(it) }.filter { !fKeys.contains(it) }.distinct()
+                    if (fAlts.isNotEmpty()) queryBatchKeys(extDb, "ext_fuzzy", "fpy", fAlts, 24, -1.25f, addAlt)
+                }
             }
         }
-        val out = HashMap<String, List<Pair<String, Float>>>(grouped.size)
-        for ((k, m) in grouped) out[k] = m.entries.map { it.key to it.value }.sortedByDescending { it.second }.take(12)
-        recordLatency((System.nanoTime() - t0) / 1_000_000.0); spanCache.put(key, out)
-        return out
+
+        val fullExact = exactGrouped[s]?.entries?.map { it.key to it.value }?.sortedByDescending { it.second }?.take(12).orEmpty()
+        val exactSet = fullExact.map { it.first }.toHashSet()
+        val fullFuzzy = fuzzyGrouped[s]?.entries?.filter { !exactSet.contains(it.key) }
+            ?.map { it.key to it.value }?.sortedByDescending { it.second }?.take(10).orEmpty()
+
+        val spansOut = HashMap<String, List<Pair<String, Float>>>(exactGrouped.size + fuzzyGrouped.size)
+        for (sp in spans) {
+            val em = exactGrouped[sp]; val fm = fuzzyGrouped[sp]
+            if (em == null && fm == null) continue
+            val merged = LinkedHashMap<String, Float>(16)
+            em?.forEach { (w, sc) -> mergeMax(merged, w, sc) }
+            fm?.forEach { (w, sc) -> mergeMax(merged, w, sc) }
+            spansOut[sp] = merged.entries.map { it.key to it.value }.sortedByDescending { it.second }.take(12)
+        }
+        val bundle = ExtLookupBundle(spansOut, fullExact, fullFuzzy)
+        recordLatency((System.nanoTime() - t0) / 1_000_000.0)
+        bundleCache.put(key, bundle)
+        return bundle
     }
 
     private fun collectCandidateSpans(s: String): List<String> {
         val syls = FuzzyPinyinMatcher.splitBest(s)
+        val cap = if (s.length > 16) 10 else 14
         val out = LinkedHashSet<String>(16)
         if (syls.size >= 2) {
-            for (i in syls.indices) {
+            val indices = if (s.length > 16) syls.indices.reversed() else syls.indices
+            for (i in indices) {
                 val sb = StringBuilder(24).append(syls[i])
                 for (len in 2..minOf(4, syls.size - i)) {
                     sb.append(syls[i + len - 1])
                     if (sb.length <= 24) out.add(sb.toString())
-                    if (out.size >= 14) break
+                    if (out.size >= cap) break
                 }
-                if (out.size >= 14) break
+                if (out.size >= cap) break
             }
         }
         if (s.length in 3..24) out.add(s)
         return out.toList()
-    }
-
-    private fun querySingleBoth(table: String, col: String, k: String, limit: Int, penalty: Float, dst: LinkedHashMap<String, Float>, allowPrivate: Boolean) {
-        querySingleKey(extDb, table, col, k, limit, penalty, dst)
-        if (allowPrivate) querySingleKey(privDb, table, col, k, limit, penalty, dst)
-    }
-
-    private fun querySingleKey(db: SQLiteDatabase?, table: String, col: String, k: String, limit: Int, penalty: Float, dst: LinkedHashMap<String, Float>) {
-        if (db == null || !db.isOpen) return
-        runCatching {
-            db.rawQuery("SELECT word,sc FROM $table WHERE $col=? ORDER BY sc DESC LIMIT $limit", arrayOf(k)).use { cur ->
-                while (cur.moveToNext()) mergeMax(dst, cur.getString(0), cur.getInt(1) / 100.0f + penalty)
-            }
-        }
     }
 
     private fun queryBatchKeys(db: SQLiteDatabase?, table: String, col: String, keys: List<String>, limit: Int, penalty: Float, onRow: (String, String, Float) -> Unit) {
@@ -240,8 +227,8 @@ class ExtLexiconDb(context: Context) {
 
     private fun openReadOnlySql(file: File): SQLiteDatabase =
         SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).apply {
-            runCatching { rawQuery("PRAGMA mmap_size=33554432", null).use { it.moveToFirst() } }
-            runCatching { rawQuery("PRAGMA cache_size=-4000", null).use { it.moveToFirst() } }
+            runCatching { rawQuery("PRAGMA mmap_size=134217728", null).use { it.moveToFirst() } }
+            runCatching { rawQuery("PRAGMA cache_size=-8000", null).use { it.moveToFirst() } }
         }
 
     private fun tableExists(db: SQLiteDatabase, name: String): Boolean =
@@ -261,5 +248,6 @@ class ExtLexiconDb(context: Context) {
         private const val DB_FILE = "ext_lexicon_v3.db"
         private const val STAMP_FILE = "ext_lexicon_v3.stamp"
         const val PRIVATE_DB_FILE = "private_ext_lexicon.db"
+        private val EMPTY_BUNDLE = ExtLookupBundle(emptyMap(), emptyList(), emptyList())
     }
 }

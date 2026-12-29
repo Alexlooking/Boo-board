@@ -90,8 +90,8 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
 
         stripAdapter = CandidateAdapter(isGrid = false) { onCandidatePicked(it) }
         expandedAdapter = CandidateAdapter(isGrid = true) { onCandidatePicked(it) }
-        root.findViewById<RecyclerView>(R.id.rvCandidates).apply { layoutManager = LinearLayoutManager(themedCtx, RecyclerView.HORIZONTAL, false); adapter = stripAdapter }
-        root.findViewById<RecyclerView>(R.id.rvExpandedCandidates).apply { layoutManager = GridLayoutManager(themedCtx, 4); adapter = expandedAdapter }
+        root.findViewById<RecyclerView>(R.id.rvCandidates).apply { layoutManager = LinearLayoutManager(themedCtx, RecyclerView.HORIZONTAL, false); adapter = stripAdapter; stripAdapter.attachTo(this) }
+        root.findViewById<RecyclerView>(R.id.rvExpandedCandidates).apply { layoutManager = GridLayoutManager(themedCtx, 4); adapter = expandedAdapter; expandedAdapter.attachTo(this) }
         keyboardView?.apply { listener = this@TinyImeService; previewOverlay = root.findViewById(R.id.keyPreviewOverlay); onTouchLatencyMs = { engine.recordTouchLatency(it) } }
         panelController = KeyboardPanelController(
             root = root, context = themedCtx, prefs = prefs,
@@ -110,8 +110,8 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         val newPkg = info?.packageName.orEmpty(); val newField = info?.fieldId ?: -1; val newSec = InputHostHelper.detectSecureInput(info)
-        val keep = restarting && newPkg == lastPkg && newField == lastFieldId && newSec == isSecureInput &&
-            session.isNotEmpty() && !currentInputConnection?.getTextBeforeCursor(1, 0).isNullOrEmpty()
+        val hasHostText = !currentInputConnection?.getTextBeforeCursor(1, 0).isNullOrEmpty() || (info?.initialSelStart ?: 0) > 0
+        val keep = restarting && newPkg == lastPkg && newField == lastFieldId && newSec == isSecureInput && session.isNotEmpty() && hasHostText
         lastPkg = newPkg; lastFieldId = newField; isSecureInput = newSec; enterIcon = InputHostHelper.resolveEnterIcon(info)
         TinyLog.i("IME", "StartInput pkg=$newPkg restart=$restarting keep=$keep rem=${session.remainingText().length}")
         if (!keep) { rescoreJob?.cancel(); cloudJob?.cancel(); session.clear(); currentCandidates = emptyList() }
@@ -186,7 +186,7 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
             currentCandidates = listOf(CandidateItem(lockedDisp, session.lockedCanonical(), 10f, 0, isUserExact = true))
             updateCandidateUi(); return
         }
-        val fast = engine.decodeFast(rem, langMode, isSecureInput, prefs.getBoolean("fuzzy_pinyin", true), prefs.getBoolean("fuzzy_ln_fh", false))
+        val fast = engine.decodeFast(rem, langMode, isSecureInput, prefs.getBoolean("fuzzy_pinyin", true), prefs.getBoolean("fuzzy_ln_fh", false), prefs.getBoolean("typo_correct", true))
         currentCandidates = fast; updateCandidateUi()
         if (!isSecureInput && langMode != InputLangMode.EN) launchAsyncRefiners(rem, lockedDisp, fast)
     }
@@ -196,12 +196,12 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
             delay(85L); if (session.remainingText() != rem) return@launch
             val ctx = (lockedDisp + runCatching { currentInputConnection?.getTextBeforeCursor(8, 0)?.toString().orEmpty() }.getOrDefault("")).takeLast(8)
             val reranked = engine.rescoreAsync(fast, rem, langMode, ctx, isSecureInput, true, 160L)
-            if (reranked != null && session.remainingText() == rem) { currentCandidates = reranked; updateCandidateUi() }
+            if (reranked != null && session.remainingText() == rem) { currentCandidates = reranked; updateCandidateUi(immediate = false) }
         }
         if (prefs.getBoolean("cloud_search", true) && rem.length >= 2) cloudJob = serviceScope.launch {
             delay(240L)
             val cloud = engine.fetchCloudAsync(rem, langMode, isSecureInput, true)
-            if (cloud.isNotEmpty() && session.remainingText() == rem) { currentCandidates = ComposingSession.mergeCloudCandidates(currentCandidates, cloud); updateCandidateUi() }
+            if (cloud.isNotEmpty() && session.remainingText() == rem) { currentCandidates = ComposingSession.mergeCloudCandidates(currentCandidates, cloud); updateCandidateUi(immediate = false) }
         }
     }
 
@@ -258,19 +258,18 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         page = KeyboardPage.ALPHA; shifted = false; refreshKeyboardUi()
     }
 
-    private fun updateCandidateUi() {
+    private fun updateCandidateUi(immediate: Boolean = true) {
         val hasComp = session.isNotEmpty()
         tvComposing?.text = session.composingLine(isSecureInput, langMode == InputLangMode.ZH_HANT, engine.openCc)
         tvComposing?.visibility = if (hasComp) View.VISIBLE else View.INVISIBLE
         toolbarRow?.visibility = if (hasComp) View.GONE else View.VISIBLE
         candidateContainer?.visibility = if (hasComp) View.VISIBLE else View.GONE
-        stripAdapter.submitList(currentCandidates); refreshExpandedList()
+        stripAdapter.submitList(currentCandidates, immediate); refreshExpandedList(immediate)
         if (!hasComp && panelController?.activePanel == ActivePanel.EXPANDED) panelController?.showPanel(ActivePanel.KEYBOARD)
     }
 
-    private fun refreshExpandedList() {
-        expandedAdapter.submitList(InputHostHelper.filterForGrid(currentCandidates, panelController?.singleCharOnly == true))
-    }
+    private fun refreshExpandedList(immediate: Boolean = true) =
+        expandedAdapter.submitList(InputHostHelper.filterForGrid(currentCandidates, panelController?.singleCharOnly == true), immediate)
 
     private fun refreshKeyboardUi() {
         val isZh = langMode != InputLangMode.EN

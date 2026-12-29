@@ -2,6 +2,19 @@
 
 本文档记录 **Boo-board** 各正式发布版本的主要功能演进、修复内容与构建校验说明。
 
+## [v2.2.0] - 2026-12-29
+
+### 修复与体验升级
+- **修复联网候选词前缀误删后续拼音（`nizaiganma` 选 `☁ 你在` 保留 `ganma`）**：
+  - 精确解析 Google Input Tools `matched_length` 与百度接口 `matched` 匹配长度，并在接口未返回或异常时按全拼音节自动反推实际消费长度；新增连续网络超时 3 次后的 30 秒退避熔断机制。
+- **根治长词组候选栏「第一下点击无反应」与输入重启防误清**：
+  - [CandidateAdapter.kt](android/app/src/main/java/com/tinyime/android/ui/CandidateAdapter.kt) 禁用默认列表闪烁动画并改用 `DiffUtil` 局部刷新；新增触摸期防打断锁（手指按在候选栏期间延迟合并异步神经重排或联网结果，待抬手后再刷新），同时放宽微信多行编辑框重排触发的 `StartInput(restart=true)` 会话保留判断。
+- **Option 2 端侧性能与长句触控延迟全面优化**：
+  - 将只读 SQLite `PRAGMA mmap_size` 从 `32 MB` 提升至 **`128 MB`**（覆盖全量 `ext_lexicon_v3.db` 含 `ext_fuzzy` 表）与 `8 MB` 页缓存，并将原双路 `lookupSpansBatch + lookupFull` 合并为单次缓存 `lookupDecodeBundle` 查盘。
+  - 为 `FuzzyPinyinMatcher.normalizeFuzzyKey / splitBest` 增加 `LruCache` 及无 `h/g` 零开销短路判断，并对超长拼音收紧 DP Beam 与桶大小，显著缓解 `7–8` 字长词组输入时的首拍与触控延迟尖峰。
+- **新增离线 QWERTY 空间邻键与相邻换位容错纠错**：
+  - 新增 `TypoCorrector` 音节晶格纠错引擎（纯代码计算、零额外模型权重）：在遇到非法音节拼写时自动识别单键邻键误触（如 `zjeli / zje li → 这里`、`vuhao / vu hao → 不好`、`buhap → 不好`）与相邻双键换位（如 `nihoa → 你好`、`wmoen → 我们`、`xieixe → 谢谢`），内置正在输入尾音节前缀保护以防半路误纠，并在设置页提供独立开关「键盘邻键容错纠错」。
+
 ## [v2.1.0] - 2026-12-29
 
 ### 核心更新

@@ -11,14 +11,13 @@ data class ScoredCandidate(
 
 /**
  * Offline Pinyin & English decoder supporting calibrated personal boosts, fuzzy syllables
- * (zh/z, ch/c, sh/s, nasal finals, optional l/n/f/h/r), initials (简拼), and single-char picking.
+ * (zh/z, ch/c, sh/s, nasal finals, optional l/n/f/h/r), initials (简拼), QWERTY typos, and single-char picking.
  */
 class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLexiconDb? = null) {
 
     private data class DpNode(val score: Float, val lastWord: String, val text: String)
 
-    @Volatile
-    private var data: LexiconData = LexiconLoader.buildFallbackData()
+    @Volatile private var data: LexiconData = LexiconLoader.buildFallbackData()
     @Volatile var assetsLoaded: Boolean = false; private set
     @Volatile var loadError: String = ""; private set
     @Volatile var zhWordCount: Int = 0; private set
@@ -58,13 +57,12 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
     }
 
     private fun expandEntries(
-        entries: List<Pair<String, Float>>,
-        active: List<DpNode>,
-        dst: MutableList<DpNode>,
-        bigrams: Map<String, Float>,
-        extraPen: Float = 0f
+        entries: List<Pair<String, Float>>, active: List<DpNode>, dst: MutableList<DpNode>,
+        bigrams: Map<String, Float>, extraPen: Float = 0f, maxPerBucket: Int = 24
     ) {
-        for ((w, uni) in entries) {
+        val limit = minOf(entries.size, maxPerBucket)
+        for (idx in 0 until limit) {
+            val (w, uni) = entries[idx]
             val segPen = (if (w.length == 1) 0.42f else 0.25f) - extraPen
             for (prev in active) {
                 val bg = if (prev.lastWord.isEmpty()) 0f else bigrams[prev.lastWord + "\u0000" + w] ?: -2.6f
@@ -78,33 +76,19 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
         includeUserDict: Boolean,
         beam: Int = 16,
         fuzzyEnabled: Boolean = true,
-        fuzzyLnFh: Boolean = false
+        fuzzyLnFh: Boolean = false,
+        typoCorrect: Boolean = true
     ): List<ScoredCandidate> {
         val s = raw.lowercase().filter { it in 'a'..'z' }
         val n = s.length
         if (n == 0) return emptyList()
-        val cacheKey = "${if (includeUserDict) 1 else 0}:${if (fuzzyEnabled) 1 else 0}:${if (fuzzyLnFh) 1 else 0}:$s"
+        val cacheKey = "${if (includeUserDict) 1 else 0}:${if (fuzzyEnabled) 1 else 0}:${if (fuzzyLnFh) 1 else 0}:${if (typoCorrect) 1 else 0}:$s"
         synchronized(cacheLock) { decodeCache[cacheKey] }?.let { return it }
 
         val snap = data
-        val extSpans = if (extDb?.isReady == true && n >= 3) extDb.lookupSpansBatch(s, fuzzyEnabled, fuzzyLnFh) else emptyMap()
-        val dp = Array<MutableList<DpNode>>(n + 1) { ArrayList() }
-        dp[0].add(DpNode(0f, "", ""))
-
-        for (i in 0 until n) {
-            if (dp[i].isEmpty()) continue
-            val active = prune(dp[i], beam)
-            val maxEnd = minOf(n, i + 24)
-            for (j in (i + 1)..maxEnd) {
-                val sub = s.substring(i, j)
-                val dictHits = snap.zhLexicon[sub]
-                val userHits = calibrateUserDpEntries(sub, n, if (includeUserDict) userDb.getBoostCandidates(sub) else emptyList(), dictHits, snap)
-                if (userHits.isNotEmpty()) expandEntries(userHits, active, dp[j], snap.bigrams)
-                if (dictHits != null) expandEntries(dictHits, active, dp[j], snap.bigrams)
-                extSpans[sub]?.let { expandEntries(it, active, dp[j], snap.bigrams) }
-                if (fuzzyEnabled) expandFuzzySub(sub, active, dp[j], snap, fuzzyLnFh)
-            }
-        }
+        val effBeam = when { n > 18 -> 10; n > 12 -> 12; else -> beam }
+        val extBundle = if (extDb?.isReady == true && n >= 3) extDb.lookupDecodeBundle(s, fuzzyEnabled, fuzzyLnFh) else null
+        val dp = runCoreDp(s, n, includeUserDict, snap, fuzzyEnabled, fuzzyLnFh, effBeam, extBundle?.spans.orEmpty())
 
         val out = ArrayList<ScoredCandidate>(64); val seen = HashSet<String>(96)
         if (includeUserDict) {
@@ -113,7 +97,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
             }
         }
 
-        val fullDp = prune(dp[n], beam)
+        val fullDp = prune(dp[n], effBeam)
         val abbrPool = if (fuzzyEnabled && n in 2..6) collectExactAbbr(s, includeUserDict, snap) else emptyList()
         if (fullDp.isNotEmpty()) {
             for (node in fullDp.take(10)) if (seen.add(node.text)) out.add(ScoredCandidate(node.text, node.score, n))
@@ -127,17 +111,20 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
             if (enSc != null && enSc >= 3.8f && seen.add(s)) out.add(minOf(3, out.size), ScoredCandidate(s, enSc, n))
         } else {
             for ((w, sc) in abbrPool.take(12)) if (seen.add(w)) out.add(ScoredCandidate(w, sc, n))
-            val fallbackHits = completePartialTail(s, dp, 8, snap)
-                .ifEmpty { if (fuzzyEnabled && n in 3..12) decodeMixedAbbr(s, snap, beam) else emptyList() }
-                .ifEmpty { tryNeighborFix(s, includeUserDict, snap) }
-            for (cand in fallbackHits) if (seen.add(cand.text)) out.add(cand)
+            val fallback = ArrayList<ScoredCandidate>(20)
+            if (typoCorrect && n in 2..20) fallback.addAll(decodeTypoCorrections(s, n, includeUserDict, snap, fuzzyEnabled, fuzzyLnFh, effBeam))
+            fallback.addAll(completePartialTail(s, dp, 8, snap))
+            if (fuzzyEnabled && n in 3..12 && fallback.isEmpty()) fallback.addAll(decodeMixedAbbr(s, snap, effBeam))
+            if (fallback.isEmpty() && includeUserDict) {
+                fallback.addAll(userDb.getBoostCandidates(s).take(3).map { ScoredCandidate(it.first, it.second, n) })
+            }
+            for (cand in fallback.sortedByDescending { it.statScore }) if (seen.add(cand.text)) out.add(cand)
         }
-        if (extDb?.isReady == true && n in 3..24) {
-            val (extExact, extFuzzy) = extDb.lookupFull(s, fuzzyEnabled, fuzzyLnFh)
+        if (extBundle != null) {
             var eAdd = 0
-            for ((w, sc) in extExact) if (seen.add(w)) { out.add(ScoredCandidate(w, sc, n)); if (++eAdd >= 6) break }
+            for ((w, sc) in extBundle.fullExact) if (seen.add(w)) { out.add(ScoredCandidate(w, sc, n)); if (++eAdd >= 6) break }
             var fAdd = 0
-            for ((w, sc) in extFuzzy) if (seen.add(w)) { out.add(ScoredCandidate(w, sc, n)); if (++fAdd >= 4) break }
+            for ((w, sc) in extBundle.fullFuzzy) if (seen.add(w)) { out.add(ScoredCandidate(w, sc, n)); if (++fAdd >= 4) break }
         }
 
         appendPrefixAndSingleChars(s, n, includeUserDict, snap, out, seen, fuzzyEnabled)
@@ -146,15 +133,54 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
         return out
     }
 
-    private fun expandFuzzySub(sub: String, active: List<DpNode>, dst: MutableList<DpNode>, snap: LexiconData, fuzzyLnFh: Boolean) {
-        if (sub.length <= 16) {
+    private fun runCoreDp(
+        s: String, n: Int, includeUserDict: Boolean, snap: LexiconData,
+        fuzzyEnabled: Boolean, fuzzyLnFh: Boolean, beam: Int, extSpans: Map<String, List<Pair<String, Float>>>
+    ): Array<MutableList<DpNode>> {
+        val maxBucket = if (n > 12) 10 else 24
+        val dp = Array<MutableList<DpNode>>(n + 1) { ArrayList() }
+        dp[0].add(DpNode(0f, "", ""))
+        for (i in 0 until n) {
+            if (dp[i].isEmpty()) continue
+            val active = prune(dp[i], beam)
+            val maxEnd = minOf(n, i + 24)
+            for (j in (i + 1)..maxEnd) {
+                val sub = s.substring(i, j)
+                val dictHits = snap.zhLexicon[sub]
+                val userHits = calibrateUserDpEntries(sub, n, if (includeUserDict) userDb.getBoostCandidates(sub) else emptyList(), dictHits, snap)
+                if (userHits.isNotEmpty()) expandEntries(userHits, active, dp[j], snap.bigrams, maxPerBucket = maxBucket)
+                if (dictHits != null) expandEntries(dictHits, active, dp[j], snap.bigrams, maxPerBucket = maxBucket)
+                extSpans[sub]?.let { expandEntries(it, active, dp[j], snap.bigrams, maxPerBucket = maxBucket) }
+                if (fuzzyEnabled) expandFuzzySub(sub, active, dp[j], snap, fuzzyLnFh, maxBucket)
+            }
+        }
+        return dp
+    }
+
+    private fun decodeTypoCorrections(
+        rawS: String, rawN: Int, includeUserDict: Boolean, snap: LexiconData,
+        fuzzyEnabled: Boolean, fuzzyLnFh: Boolean, beam: Int
+    ): List<ScoredCandidate> {
+        val alts = TypoCorrector.generateCorrections(rawS, maxAlts = 5)
+        if (alts.isEmpty()) return emptyList()
+        val combined = ArrayList<ScoredCandidate>(12)
+        for ((corrPy, typoPen) in alts) {
+            val bundle = if (extDb?.isReady == true && corrPy.length >= 3) extDb.lookupDecodeBundle(corrPy, fuzzyEnabled, fuzzyLnFh) else null
+            val altDp = runCoreDp(corrPy, corrPy.length, includeUserDict, snap, fuzzyEnabled, fuzzyLnFh, minOf(beam, 10), bundle?.spans.orEmpty())
+            for (node in prune(altDp[corrPy.length], 4)) combined.add(ScoredCandidate(node.text, node.score + typoPen, rawN))
+        }
+        return combined.sortedByDescending { it.statScore }.take(10)
+    }
+
+    private fun expandFuzzySub(sub: String, active: List<DpNode>, dst: MutableList<DpNode>, snap: LexiconData, fuzzyLnFh: Boolean, maxBucket: Int) {
+        if (sub.length <= 12) {
             val norm = FuzzyPinyinMatcher.normalizeFuzzyKey(sub)
-            snap.fuzzyZhLexicon[norm]?.let { expandEntries(it, active, dst, snap.bigrams, -1.15f) }
-            if (norm != sub) snap.zhLexicon[norm]?.let { expandEntries(it, active, dst, snap.bigrams, -1.15f) }
+            snap.fuzzyZhLexicon[norm]?.let { expandEntries(it, active, dst, snap.bigrams, -1.15f, maxBucket) }
+            if (norm != sub) snap.zhLexicon[norm]?.let { expandEntries(it, active, dst, snap.bigrams, -1.15f, maxBucket) }
         }
         if (fuzzyLnFh && sub.length in 2..6) {
             for (alt in FuzzyPinyinMatcher.expandLnFhVariants(sub)) {
-                snap.zhLexicon[alt]?.let { expandEntries(it, active, dst, snap.bigrams, -1.25f) }
+                snap.zhLexicon[alt]?.let { expandEntries(it, active, dst, snap.bigrams, -1.25f, maxBucket) }
             }
         }
     }
@@ -247,26 +273,5 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
             return combined.distinctBy { it.text }.sortedByDescending { it.statScore }.take(beam)
         }
         return emptyList()
-    }
-
-    private fun tryNeighborFix(s: String, includeUserDict: Boolean, snap: LexiconData): List<ScoredCandidate> {
-        if (s.length < 3 || s.length > 14) return emptyList()
-        val neighbors = mapOf(
-            'a' to "sq", 's' to "awd", 'd' to "sfc", 'f' to "dgv", 'g' to "fhb", 'h' to "gjn",
-            'j' to "hkm", 'k' to "jl", 'l' to "k", 'q' to "wa", 'w' to "qes", 'e' to "wr",
-            'r' to "et", 't' to "ry", 'y' to "tu", 'u' to "yi", 'i' to "uo", 'o' to "ip",
-            'p' to "o", 'z' to "x", 'x' to "zc", 'c' to "xv", 'v' to "cb", 'b' to "vn", 'n' to "bm", 'm' to "n"
-        )
-        val chars = s.toCharArray()
-        for (idx in (s.length - 1) downTo maxOf(0, s.length - 3)) {
-            val orig = chars[idx]
-            for (alt in neighbors[orig].orEmpty()) {
-                chars[idx] = alt
-                val hits = snap.zhLexicon[String(chars)]
-                if (!hits.isNullOrEmpty()) return hits.take(5).map { ScoredCandidate(it.first, it.second - 2.0f, s.length) }
-            }
-            chars[idx] = orig
-        }
-        return if (includeUserDict) userDb.getBoostCandidates(s).take(3).map { ScoredCandidate(it.first, it.second, s.length) } else emptyList()
     }
 }
