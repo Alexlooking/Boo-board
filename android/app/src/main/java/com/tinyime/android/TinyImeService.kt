@@ -154,6 +154,7 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
             KeyAction.SHIFT -> { shifted = !shifted; refreshKeyboardUi() }
             KeyAction.BACKSPACE -> handleBackspace()
             KeyAction.MODE_SYMBOLS -> { page = KeyboardPage.SYMBOLS; refreshKeyboardUi() }
+            KeyAction.MODE_SYMBOLS_MORE -> { page = KeyboardPage.SYMBOLS_MORE; refreshKeyboardUi() }
             KeyAction.MODE_ALPHA -> { page = KeyboardPage.ALPHA; refreshKeyboardUi() }
             KeyAction.MODE_NUMPAD -> { page = KeyboardPage.NUMPAD; refreshKeyboardUi() }
             KeyAction.LANG_SWITCH -> toggleZhEn()
@@ -275,12 +276,7 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         val isZh = langMode != InputLangMode.EN
         btnTradToggle?.text = if (langMode == InputLangMode.ZH_HANT) "繁" else "简"
         btnLangMode?.text = if (isZh) "中/En" else "En/中"
-        val rows = when (page) {
-            KeyboardPage.ALPHA -> KeyboardLayouts.buildAlphaRows(shifted, InputHostHelper.spaceLabelFor(langMode), enterIcon, if (isZh) "，" else ",", if (isZh) "。" else ".", isZh)
-            KeyboardPage.SYMBOLS -> KeyboardLayouts.buildSymbolRows(isZh, enterIcon)
-            KeyboardPage.NUMPAD -> KeyboardLayouts.buildNumpadRows(enterIcon)
-        }
-        keyboardView?.setLayout(rows)
+        keyboardView?.setLayout(KeyboardLayouts.buildPageRows(page, shifted, InputHostHelper.spaceLabelFor(langMode), enterIcon, isZh))
     }
 
     private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

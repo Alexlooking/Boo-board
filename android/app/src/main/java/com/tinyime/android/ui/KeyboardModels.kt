@@ -2,10 +2,10 @@ package com.tinyime.android.ui
 
 import android.graphics.RectF
 
-enum class KeyboardPage { ALPHA, SYMBOLS, NUMPAD }
+enum class KeyboardPage { ALPHA, SYMBOLS, SYMBOLS_MORE, NUMPAD }
 
 enum class KeyAction {
-    CHAR, SHIFT, BACKSPACE, MODE_SYMBOLS, MODE_ALPHA, MODE_NUMPAD, LANG_SWITCH, SPACE, ENTER
+    CHAR, SHIFT, BACKSPACE, MODE_SYMBOLS, MODE_SYMBOLS_MORE, MODE_ALPHA, MODE_NUMPAD, LANG_SWITCH, SPACE, ENTER
 }
 
 enum class KeyIcon { NONE, SHIFT, SHIFT_LOCKED, BACKSPACE, GLOBE, ENTER, SEND, SEARCH }
@@ -62,6 +62,21 @@ object KeyboardLayouts {
             )
         }
 
+    fun buildPageRows(
+        page: KeyboardPage,
+        shifted: Boolean,
+        spaceLabel: String,
+        enterIcon: KeyIcon,
+        isChinese: Boolean
+    ): List<List<KeySpec>> = when (page) {
+        KeyboardPage.ALPHA -> buildAlphaRows(
+            shifted, spaceLabel, enterIcon, if (isChinese) "，" else ",", if (isChinese) "。" else ".", isChinese
+        )
+        KeyboardPage.SYMBOLS -> buildSymbolRows(isChinese, spaceLabel, enterIcon)
+        KeyboardPage.SYMBOLS_MORE -> buildSymbolMoreRows(isChinese, spaceLabel, enterIcon)
+        KeyboardPage.NUMPAD -> buildNumpadRows(isChinese, enterIcon)
+    }
+
     fun buildAlphaRows(
         shifted: Boolean,
         spaceLabel: String,
@@ -89,31 +104,95 @@ object KeyboardLayouts {
         return listOf(numRow, r1, r2, r3, r4)
     }
 
-    fun buildSymbolRows(isChinese: Boolean, enterIcon: KeyIcon): List<List<KeySpec>> {
-        val r1 = (if (isChinese) "@#￥%&-+()/" else "@#\$_&-+()/").map { KeySpec(it.toString()) }
-        val r2 = (if (isChinese) "~`^*\"':;!?" else "~`^*\"':;!?").map { KeySpec(it.toString()) }
-        val r3Chars = (if (isChinese) "，。？！：；“”" else "[]{}<>\\|").map { KeySpec(it.toString()) }
-        val r3 = listOf(KeySpec("123", "", weight = 1.4f, isFunc = true, action = KeyAction.MODE_NUMPAD)) +
-            r3Chars +
-            listOf(KeySpec("", "", weight = 1.4f, isFunc = true, icon = KeyIcon.BACKSPACE, action = KeyAction.BACKSPACE))
-        val r4 = listOf(
-            KeySpec("ABC", "", weight = 1.45f, isFunc = true, isPill = true, action = KeyAction.MODE_ALPHA),
-            KeySpec(if (isChinese) "、" else ",", if (isChinese) "、" else ","),
-            KeySpec(if (isChinese) "《" else "<", if (isChinese) "《" else "<"),
-            KeySpec("空格", " ", weight = 3.5f, action = KeyAction.SPACE),
-            KeySpec(if (isChinese) "》" else ">", if (isChinese) "》" else ">"),
-            KeySpec(if (isChinese) "……" else "...", if (isChinese) "……" else "..."),
-            KeySpec("", "", weight = 1.55f, isAccent = true, isPill = true, icon = enterIcon, action = KeyAction.ENTER)
+    fun buildSymbolRows(isChinese: Boolean, spaceLabel: String, enterIcon: KeyIcon): List<List<KeySpec>> {
+        val r2 = listOf(
+            KeySpec("@"), KeySpec("#"), KeySpec("$"), KeySpec("_"), KeySpec("&"), KeySpec("-"), KeySpec("+"),
+            KeySpec("(", if (isChinese) "（" else "(", longPressOutput = if (isChinese) "(" else "（"),
+            KeySpec(")", if (isChinese) "）" else ")", longPressOutput = if (isChinese) ")" else "）"),
+            KeySpec("/")
         )
-        return listOf(numRow, r1, r2, r3, r4)
+        val r3Mid = if (isChinese) {
+            listOf(
+                KeySpec("、", "、", longPressOutput = "*"),
+                KeySpec("“", "“", longPressOutput = "\""),
+                KeySpec("”", "”", longPressOutput = "\""),
+                KeySpec(":", "：", longPressOutput = ":"),
+                KeySpec(";", "；", longPressOutput = ";"),
+                KeySpec("!", "！", longPressOutput = "!"),
+                KeySpec("?", "？", longPressOutput = "?")
+            )
+        } else {
+            "*\"':;!?".map { KeySpec(it.toString()) }
+        }
+        val r3 = listOf(KeySpec("=\\<", "", weight = 1.45f, isFunc = true, action = KeyAction.MODE_SYMBOLS_MORE)) +
+            r3Mid +
+            listOf(KeySpec("", "", weight = 1.45f, isFunc = true, icon = KeyIcon.BACKSPACE, action = KeyAction.BACKSPACE))
+        val r4 = buildSymbolBottomRow(
+            isChinese, spaceLabel, enterIcon,
+            KeySpec(",", ",", longPressOutput = "，", weight = 0.95f, isFunc = true),
+            KeySpec(".", ".", longPressOutput = "。", weight = 0.95f, isFunc = true)
+        )
+        return listOf(numRow, r2, r3, r4)
     }
 
-    fun buildNumpadRows(enterIcon: KeyIcon): List<List<KeySpec>> = listOf(
+    fun buildSymbolMoreRows(isChinese: Boolean, spaceLabel: String, enterIcon: KeyIcon): List<List<KeySpec>> {
+        val r1 = listOf(
+            KeySpec("~"), KeySpec("`"), KeySpec("|"), KeySpec("•", "•", longPressOutput = "·"),
+            KeySpec("√"), KeySpec("π"), KeySpec("÷"), KeySpec("×"), KeySpec("*"), KeySpec("§")
+        )
+        val brackets = if (isChinese) {
+            listOf(KeySpec("「", "「", longPressOutput = "{"), KeySpec("」", "」", longPressOutput = "}"))
+        } else {
+            listOf(KeySpec("{", "{", longPressOutput = "「"), KeySpec("}", "}", longPressOutput = "」"))
+        }
+        val r2 = listOf(
+            KeySpec("£"), KeySpec("¢"), KeySpec("€"), KeySpec("¥", "¥", longPressOutput = "￥"),
+            KeySpec("^"), KeySpec("°"), KeySpec("=")
+        ) + brackets + listOf(KeySpec("\\"))
+        val r3Mid = if (isChinese) {
+            listOf(
+                KeySpec("%"),
+                KeySpec("‘", "‘", longPressOutput = "'"),
+                KeySpec("’", "’", longPressOutput = "'"),
+                KeySpec("™"), KeySpec("✓"),
+                KeySpec("[", "[", longPressOutput = "【"),
+                KeySpec("]", "]", longPressOutput = "】")
+            )
+        } else {
+            listOf("%", "©", "®", "™", "✓", "[", "]").map { KeySpec(it) }
+        }
+        val r3 = listOf(KeySpec("?123", "", weight = 1.45f, isFunc = true, action = KeyAction.MODE_SYMBOLS)) +
+            r3Mid +
+            listOf(KeySpec("", "", weight = 1.45f, isFunc = true, icon = KeyIcon.BACKSPACE, action = KeyAction.BACKSPACE))
+        val r4 = buildSymbolBottomRow(
+            isChinese, spaceLabel, enterIcon,
+            KeySpec("<", "<", longPressOutput = "《", weight = 0.95f, isFunc = true),
+            KeySpec(">", ">", longPressOutput = "》", weight = 0.95f, isFunc = true)
+        )
+        return listOf(r1, r2, r3, r4)
+    }
+
+    private fun buildSymbolBottomRow(
+        isChinese: Boolean,
+        spaceLabel: String,
+        enterIcon: KeyIcon,
+        leftExtra: KeySpec,
+        rightExtra: KeySpec
+    ): List<KeySpec> = listOf(
+        KeySpec(if (isChinese) "返回" else "ABC", "", weight = 1.45f, isFunc = true, isPill = true, action = KeyAction.MODE_ALPHA),
+        leftExtra,
+        KeySpec("12\n34", "", weight = 0.95f, isFunc = true, action = KeyAction.MODE_NUMPAD),
+        KeySpec(spaceLabel, " ", weight = 4.15f, action = KeyAction.SPACE),
+        rightExtra,
+        KeySpec("", "", weight = 1.55f, isAccent = true, isPill = true, icon = enterIcon, action = KeyAction.ENTER)
+    )
+
+    fun buildNumpadRows(isChinese: Boolean, enterIcon: KeyIcon): List<List<KeySpec>> = listOf(
         listOf(KeySpec("1"), KeySpec("2"), KeySpec("3"), KeySpec("-", "-", isFunc = true)),
         listOf(KeySpec("4"), KeySpec("5"), KeySpec("6"), KeySpec("空格", " ", isFunc = true, action = KeyAction.SPACE)),
         listOf(KeySpec("7"), KeySpec("8"), KeySpec("9"), KeySpec("", "", isFunc = true, icon = KeyIcon.BACKSPACE, action = KeyAction.BACKSPACE)),
         listOf(
-            KeySpec("ABC", "", isFunc = true, isPill = true, action = KeyAction.MODE_ALPHA),
+            KeySpec(if (isChinese) "返回" else "ABC", "", isFunc = true, isPill = true, action = KeyAction.MODE_ALPHA),
             KeySpec("0"),
             KeySpec(".", "."),
             KeySpec("", "", isAccent = true, isPill = true, icon = enterIcon, action = KeyAction.ENTER)

@@ -149,6 +149,17 @@ internal class KeyboardCanvasPainter(context: Context) {
 
     private fun drawKeyLabel(canvas: Canvas, spec: KeySpec, r: RectF, iconDensity: Float) {
         textPaint.color = if (spec.isAccent) colAccentFg else colPrimary
+        if (spec.label.contains('\n')) {
+            val lines = spec.label.split('\n')
+            textPaint.textSize = sp(12.5f) * textScale
+            val lineGap = dp(13.5f) * textScale
+            val midOffset = -(textPaint.descent() + textPaint.ascent()) / 2f
+            val topY = r.centerY() - ((lines.size - 1) * lineGap) / 2f + midOffset
+            for (i in lines.indices) {
+                canvas.drawText(lines[i], r.centerX(), topY + i * lineGap, textPaint)
+            }
+            return
+        }
         val baseSp = when {
             spec.label.length >= 2 -> sp(15.5f)
             spec.isFunc -> sp(21f)
