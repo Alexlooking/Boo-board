@@ -117,9 +117,10 @@ class FloatingLayoutHelper(
         if (applyNow) applyGeometry(notifyInsets = false)
     }
 
-    fun onInputStart(isSmallWindow: Boolean, editorCenterX: Float, resetManualExit: Boolean) {
+    fun onInputStart(isSmallWindow: Boolean, editorCenterX: Float, resetManualExit: Boolean, preserveAutoFloat: Boolean = false) {
         if (resetManualExit) manualExitAutoFloat = false
-        lastEditorCenterX = editorCenterX; autoSmallWindowFloating = isSmallWindow
+        if (!preserveAutoFloat || editorCenterX >= 0f) lastEditorCenterX = editorCenterX
+        if (!preserveAutoFloat) autoSmallWindowFloating = isSmallWindow
         val (dw, dh) = SmallWindowDetector.getDisplaySize(context)
         val isLand = dw > dh
         if (isLand != lastIsLand || resetManualExit) { lastIsLand = isLand; readSavedFloatPos(isLand) }

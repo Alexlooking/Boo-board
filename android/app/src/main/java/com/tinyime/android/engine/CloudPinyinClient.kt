@@ -6,12 +6,13 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 data class CloudCandidate(val word: String, val matchedLen: Int)
 
 /**
- * Privacy-safe dual-provider cloud Pinyin client (Baidu Cloud primary, Google Input Tools fallback).
+ * Privacy-safe dual-provider cloud Pinyin client (Google Input Tools primary, Baidu Cloud fallback).
  * Sends ONLY pure ASCII lowercase pinyin letters; disabled in password/secure fields.
  */
 class CloudPinyinClient {
@@ -24,9 +25,20 @@ class CloudPinyinClient {
     private val hits = AtomicInteger(0)
     private val fails = AtomicInteger(0)
     private val consecutiveFails = AtomicInteger(0)
+    private val baiduEmptyStreak = AtomicInteger(0)
+    private val querySeq = AtomicInteger(0)
+    private val abortExec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "booboard-cloud-abort").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var activeConn: HttpURLConnection? = null
 
     @Volatile
     private var cooldownUntilMs: Long = 0L
+
+    @Volatile
+    private var baiduSkipUntilMs: Long = 0L
 
     @Volatile
     var lastProvider: String = "未触发"
@@ -39,6 +51,13 @@ class CloudPinyinClient {
     val hitCount: Int get() = hits.get()
     val failCount: Int get() = fails.get()
 
+    fun abortInFlight() {
+        querySeq.incrementAndGet()
+        val conn = activeConn
+        activeConn = null
+        if (conn != null) abortExec.execute { runCatching { conn.disconnect() } }
+    }
+
     fun query(rawPinyin: String): List<CloudCandidate> {
         val py = rawPinyin.lowercase().filter { it in 'a'..'z' }
         if (py.length < 2 || py.length > 32) return emptyList()
@@ -48,18 +67,34 @@ class CloudPinyinClient {
             return cached
         }
 
-        if (System.currentTimeMillis() < cooldownUntilMs) return emptyList()
+        val now = System.currentTimeMillis()
+        if (now < cooldownUntilMs) return emptyList()
+
+        val seq = querySeq.incrementAndGet()
+        val prevConn = activeConn
+        activeConn = null
+        runCatching { prevConn?.disconnect() }
 
         val errs = ArrayList<String>(2)
-        val baiduHits = runCatching { fetchBaidu(py) }
-            .onFailure { errs.add("Baidu:${it.javaClass.simpleName}") }
+        val googleHits = runCatching { fetchGoogle(py, seq) }
+            .onFailure { if (querySeq.get() == seq) errs.add("Google:${it.javaClass.simpleName}") }
             .getOrDefault(emptyList())
-        if (baiduHits.isNotEmpty()) return recordHit(py, baiduHits, "Baidu")
-
-        val googleHits = runCatching { fetchGoogle(py) }
-            .onFailure { errs.add("Google:${it.javaClass.simpleName}") }
-            .getOrDefault(emptyList())
+        if (querySeq.get() != seq) return emptyList()
         if (googleHits.isNotEmpty()) return recordHit(py, googleHits, "Google")
+
+        if (now >= baiduSkipUntilMs) {
+            val baiduHits = runCatching { fetchBaidu(py, seq) }
+                .onFailure { if (querySeq.get() == seq) errs.add("Baidu:${it.javaClass.simpleName}") }
+                .getOrDefault(emptyList())
+            if (querySeq.get() != seq) return emptyList()
+            if (baiduHits.isNotEmpty()) {
+                baiduEmptyStreak.set(0)
+                return recordHit(py, baiduHits, "Baidu")
+            } else if (errs.none { it.startsWith("Baidu:") } && baiduEmptyStreak.incrementAndGet() >= 3) {
+                baiduSkipUntilMs = System.currentTimeMillis() + 600_000L
+            }
+        }
+        if (querySeq.get() != seq) return emptyList()
 
         if (errs.isNotEmpty()) {
             fails.incrementAndGet()
@@ -87,10 +122,10 @@ class CloudPinyinClient {
         return sorted
     }
 
-    private fun fetchBaidu(py: String): List<CloudCandidate> {
+    private fun fetchBaidu(py: String, seq: Int): List<CloudCandidate> {
         val enc = URLEncoder.encode(py, "UTF-8")
         val url = "https://olime.baidu.com/py?input=$enc&inputtype=py&bg=0&ed=4&result=hanzi&resultcoding=utf-8&ch_en=0&clientinfo=web&version=1"
-        val body = httpGet(url)
+        val body = httpGet(url, seq)
         val root = JSONObject(body)
         if (root.optString("status") != "T") return emptyList()
         val pairs = root.optJSONArray("result")?.optJSONArray(0) ?: return emptyList()
@@ -106,10 +141,10 @@ class CloudPinyinClient {
         return out
     }
 
-    private fun fetchGoogle(py: String): List<CloudCandidate> {
+    private fun fetchGoogle(py: String, seq: Int): List<CloudCandidate> {
         val enc = URLEncoder.encode(py, "UTF-8")
         val url = "https://inputtools.google.com/request?text=$enc&itc=zh-t-i0-pinyin&num=4&cp=0&cs=1&ie=utf-8&oe=utf-8"
-        val body = httpGet(url)
+        val body = httpGet(url, seq)
         val arr = JSONArray(body)
         if (arr.optString(0) != "SUCCESS") return emptyList()
         val block = arr.optJSONArray(1)?.optJSONArray(0) ?: return emptyList()
@@ -137,7 +172,8 @@ class CloudPinyinClient {
         return py.length
     }
 
-    private fun httpGet(urlStr: String): String {
+    private fun httpGet(urlStr: String, seq: Int): String {
+        if (querySeq.get() != seq) error("Aborted")
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 1200
@@ -145,12 +181,15 @@ class CloudPinyinClient {
             setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Boo-board/0.4")
             setRequestProperty("Accept", "application/json")
         }
+        activeConn = conn
         return try {
+            if (querySeq.get() != seq) error("Aborted")
             val code = conn.responseCode
             if (code !in 200..299) error("HTTP $code")
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
-            conn.disconnect()
+            if (activeConn === conn) activeConn = null
+            runCatching { conn.disconnect() }
         }
     }
 

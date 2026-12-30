@@ -108,9 +108,11 @@ class KeyboardPanelController(
         layoutHelper.reloadFromPrefs(applyNow)
     }
 
-    fun onInputStart(isSmallWindow: Boolean, editorCenterX: Float, resetManualExit: Boolean) {
-        layoutHelper.onInputStart(isSmallWindow, editorCenterX, resetManualExit)
+    fun onInputStart(isSmallWindow: Boolean, editorCenterX: Float, resetManualExit: Boolean, preserveAutoFloat: Boolean = false) {
+        layoutHelper.onInputStart(isSmallWindow, editorCenterX, resetManualExit, preserveAutoFloat)
     }
+
+    fun recordEmojiUse(emoji: String) = emojiPanel.recordExternalUse(emoji)
 
     fun onCursorSmallWindowUpdate(isSmallWindow: Boolean, editorCenterX: Float) {
         layoutHelper.onCursorSmallWindowUpdate(isSmallWindow, editorCenterX)

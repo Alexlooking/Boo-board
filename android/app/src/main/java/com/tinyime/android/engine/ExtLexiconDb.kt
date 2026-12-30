@@ -39,6 +39,7 @@ class ExtLexiconDb(context: Context) {
     @Volatile var privateEntryCount: Int = 0; private set
     @Volatile var dbVersion: String = ""; private set
     @Volatile var unpackMs: Long = 0L; private set
+    @Volatile var actualMmapMb: Int = 0; private set
     @Volatile var lastError: String = ""; private set
     @Volatile var queryCount: Int = 0; private set
 
@@ -73,7 +74,7 @@ class ExtLexiconDb(context: Context) {
             runCatching { stampFile.readText(Charsets.UTF_8).trim() == stamp }.getOrDefault(false) && openBundledDb(dbFile)
         ) {
             isReady = true
-            TinyLog.i("ExtDb", "Mounted cached L2 DB ($entryCount words, $fuzzyCount fuzzy, ver=$dbVersion)")
+            TinyLog.i("ExtDb", "Mounted cached L2 DB ($entryCount words, $fuzzyCount fuzzy, mmap=${actualMmapMb}MB, ver=$dbVersion)")
             return
         }
         isUnpacking = true
@@ -88,7 +89,7 @@ class ExtLexiconDb(context: Context) {
                     check(openBundledDb(dbFile)) { "Failed opening unpacked ext DB" }
                 }
                 isReady = true; lastError = ""; clearCaches()
-                TinyLog.i("ExtDb", "Unpacked & mounted L2 DB in ${unpackMs}ms ($entryCount words, $fuzzyCount fuzzy)")
+                TinyLog.i("ExtDb", "Unpacked & mounted L2 DB in ${unpackMs}ms ($entryCount words, $fuzzyCount fuzzy, mmap=${actualMmapMb}MB)")
                 onReady()
             }.onFailure { err ->
                 tmpFile.delete(); lastError = "ExtDb: ${err.javaClass.simpleName}: ${err.message}"
@@ -143,8 +144,8 @@ class ExtLexiconDb(context: Context) {
         val exactGrouped = HashMap<String, LinkedHashMap<String, Float>>(spans.size * 2)
         val fuzzyGrouped = HashMap<String, LinkedHashMap<String, Float>>(spans.size * 2)
         val addExact: (String, String, Float) -> Unit = { pyK, w, sc -> mergeMax(exactGrouped.getOrPut(pyK) { LinkedHashMap(8) }, w, sc) }
-        queryBatchKeys(extDb, "ext_words", "py", spans, 96, 0f, addExact)
-        queryBatchKeys(privDb, "ext_words", "py", spans, 48, 0f, addExact)
+        queryBatchKeys(extDb, "ext_words", "py", spans, 0f, addExact)
+        queryBatchKeys(privDb, "ext_words", "py", spans, 0f, addExact)
 
         if (fuzzyEnabled) {
             val fpyToOrig = HashMap<String, MutableList<String>>(spans.size)
@@ -153,17 +154,20 @@ class ExtLexiconDb(context: Context) {
             val onFuzzy: (String, String, Float) -> Unit = { fk, w, sc ->
                 fpyToOrig[fk]?.forEach { orig -> mergeMax(fuzzyGrouped.getOrPut(orig) { LinkedHashMap(8) }, w, sc) }
             }
-            queryBatchKeys(extDb, "ext_fuzzy", "fpy", fKeys, 96, -1.15f, onFuzzy)
-            if (privHasFuzzy) queryBatchKeys(privDb, "ext_fuzzy", "fpy", fKeys, 48, -1.15f, onFuzzy)
+            val fuzzyScanKeys = fKeys.filter(::canMatchFuzzyIndex)
+            if (fuzzyScanKeys.isNotEmpty()) {
+                queryBatchKeys(extDb, "ext_fuzzy", "fpy", fuzzyScanKeys, -1.15f, onFuzzy)
+                if (privHasFuzzy) queryBatchKeys(privDb, "ext_fuzzy", "fpy", fuzzyScanKeys, -1.15f, onFuzzy)
+            }
             val normOnly = fKeys.filter { !spans.contains(it) }
-            if (normOnly.isNotEmpty()) queryBatchKeys(extDb, "ext_words", "py", normOnly, 48, -1.15f, onFuzzy)
-            if (fuzzyLnFh && s.length in 3..20) {
+            if (normOnly.isNotEmpty()) queryBatchKeys(extDb, "ext_words", "py", normOnly, -1.15f, onFuzzy)
+            if (fuzzyLnFh && exactGrouped[s].isNullOrEmpty() && s.length in 3..12) {
                 val alts = FuzzyPinyinMatcher.expandWordLnFhVariants(s, 6)
                 if (alts.isNotEmpty()) {
                     val addAlt: (String, String, Float) -> Unit = { _, w, sc -> mergeMax(fuzzyGrouped.getOrPut(s) { LinkedHashMap(8) }, w, sc) }
-                    queryBatchKeys(extDb, "ext_words", "py", alts, 24, -1.25f, addAlt)
-                    val fAlts = alts.map { FuzzyPinyinMatcher.normalizeFuzzyKey(it) }.filter { !fKeys.contains(it) }.distinct()
-                    if (fAlts.isNotEmpty()) queryBatchKeys(extDb, "ext_fuzzy", "fpy", fAlts, 24, -1.25f, addAlt)
+                    queryBatchKeys(extDb, "ext_words", "py", alts, -1.25f, addAlt)
+                    val fAlts = alts.map { FuzzyPinyinMatcher.normalizeFuzzyKey(it) }.filter { !fKeys.contains(it) && canMatchFuzzyIndex(it) }.distinct()
+                    if (fAlts.isNotEmpty()) queryBatchKeys(extDb, "ext_fuzzy", "fpy", fAlts, -1.25f, addAlt)
                 }
             }
         }
@@ -208,9 +212,12 @@ class ExtLexiconDb(context: Context) {
         return out.toList()
     }
 
-    private fun queryBatchKeys(db: SQLiteDatabase?, table: String, col: String, keys: List<String>, limit: Int, penalty: Float, onRow: (String, String, Float) -> Unit) {
+    private fun canMatchFuzzyIndex(fk: String): Boolean =
+        fk.any { it == 'z' || it == 'c' || it == 's' } || fk.contains("an") || fk.contains("en") || fk.contains("in")
+
+    private fun queryBatchKeys(db: SQLiteDatabase?, table: String, col: String, keys: List<String>, penalty: Float, onRow: (String, String, Float) -> Unit) {
         if (db == null || !db.isOpen || keys.isEmpty()) return
-        val sql = "SELECT $col,word,sc FROM $table WHERE $col IN (${keys.joinToString(",") { "?" }}) ORDER BY sc DESC LIMIT $limit"
+        val sql = "SELECT $col,word,sc FROM $table WHERE $col IN (${keys.joinToString(",") { "?" }})"
         runCatching { db.rawQuery(sql, keys.toTypedArray()).use { cur -> while (cur.moveToNext()) onRow(cur.getString(0), cur.getString(1), cur.getInt(2) / 100.0f + penalty) } }
     }
 
@@ -227,7 +234,11 @@ class ExtLexiconDb(context: Context) {
 
     private fun openReadOnlySql(file: File): SQLiteDatabase =
         SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).apply {
-            runCatching { rawQuery("PRAGMA mmap_size=134217728", null).use { it.moveToFirst() } }
+            runCatching {
+                rawQuery("PRAGMA mmap_size=134217728", null).use { cur ->
+                    if (cur.moveToFirst() && file.name == DB_FILE) actualMmapMb = (cur.getLong(0) / (1024L * 1024L)).toInt()
+                }
+            }
             runCatching { rawQuery("PRAGMA cache_size=-8000", null).use { it.moveToFirst() } }
         }
 

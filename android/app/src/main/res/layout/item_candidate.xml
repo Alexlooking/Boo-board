@@ -10,11 +10,10 @@
         android:layout_width="wrap_content"
         android:layout_height="match_parent"
         android:background="@drawable/bg_candidate_strip_item"
-        android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
-        android:minWidth="62dp"
-        android:paddingHorizontal="16dp"
+        android:minWidth="56dp"
+        android:paddingHorizontal="14dp"
         android:textColor="@color/ime_text_candidate"
         android:textSize="20.5sp" />
 

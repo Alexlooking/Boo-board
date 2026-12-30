@@ -6,6 +6,7 @@ import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import com.tinyime.android.engine.CandidateItem
 import com.tinyime.android.engine.EngineMetrics
+import com.tinyime.android.engine.FuzzyPinyinMatcher
 import com.tinyime.android.engine.InputLangMode
 import com.tinyime.android.ui.KeyIcon
 
@@ -55,7 +56,15 @@ object InputHostHelper {
     }
 
     fun filterForGrid(items: List<CandidateItem>, singleCharOnly: Boolean): List<CandidateItem> =
-        if (singleCharOnly) items.filter { it.canonical.length == 1 } else items
+        if (singleCharOnly) items.filter { !it.isEmoji && it.canonical.length == 1 } else items
+
+    fun shouldQueryCloud(rem: String, fast: List<CandidateItem>): Boolean {
+        if (rem.length < 3) return false
+        if (FuzzyPinyinMatcher.VALID_SYLLABLES.contains(rem)) return false
+        val first = fast.firstOrNull { !it.isCloud && !it.isEmoji }
+        if (first != null && first.canonical == rem && first.statScore >= 3.8f) return false
+        return true
+    }
 
     fun applyImeInsets(
         outInsets: InputMethodService.Insets,

@@ -202,9 +202,15 @@ internal object LexiconLoader {
     ) {
         for ((py, ch) in singleCharPatches) {
             val sList = singleChars.getOrPut(py) { ArrayList(8) }
-            if (sList.none { it.first == ch }) sList.add(ch to -9.5f)
+            if (sList.none { it.first == ch }) {
+                sList.add(ch to -9.5f)
+                sList.sortByDescending { it.second }
+            }
             val zList = zhLex.getOrPut(py) { ArrayList(4) }
-            if (zList.size < 24 && zList.none { it.first == ch }) zList.add(ch to -9.5f)
+            if (zList.size < 24 && zList.none { it.first == ch }) {
+                zList.add(ch to -9.5f)
+                zList.sortByDescending { it.second }
+            }
             indexFuzzy(fuzzyZh, py, ch, -9.5f)
         }
     }

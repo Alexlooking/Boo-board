@@ -2,6 +2,7 @@
 """Shared Pinyin normalization, Kotlin-parity fuzzy hashing, and upstream lexicon parsers."""
 
 import gzip
+import math
 import re
 import unicodedata
 import zipfile
@@ -220,6 +221,44 @@ def parse_v2_zh_lexicon(gz_bytes: bytes) -> Iterator[tuple[str, str, float]]:
             sc = -10.0
         if py and word and is_pure_han(word):
             yield py, word, sc
+
+
+def scale_v2_l1(raw_sc: float) -> float:
+    clamped = max(min(raw_sc, -4.5), -16.5)
+    t = (clamped + 16.5) / 12.0
+    return round(-9.2 + (t ** 0.72) * 5.0, 4)
+
+
+def scale_v2_l2(raw_sc: float) -> float:
+    clamped = max(min(raw_sc, -8.0), -17.5)
+    return round(-10.6 + ((clamped + 17.5) / 9.5) * 2.0, 4)
+
+
+def scale_wx_l1(weight: int) -> float:
+    return round(-9.4 + (min(math.log10(1 + max(weight, 0)), 6.32) / 6.32) * 5.4, 4)
+
+
+def scale_wx_l2(tier: str, weight: int) -> float:
+    lw = math.log10(1 + max(weight, 0))
+    if tier in ("jichu", "duoyin"):
+        return round(-10.2 + (min(lw, 6.2) / 6.2) * 2.0, 4)
+    if tier == "cuoyin":
+        return round(-10.8 + (min(lw, 4.5) / 4.5) * 0.9, 4)
+    return round(-10.5 + (min(lw, 5.2) / 5.2) * 2.1, 4)
+
+
+def load_v2_splits(v2_zip: zipfile.ZipFile) -> tuple[dict[tuple[str, str], float], list[tuple[str, str, float]]]:
+    singles: dict[tuple[str, str], float] = {}
+    multis: list[tuple[str, str, float]] = []
+    for py, word, sc in parse_v2_zh_lexicon(v2_zip.read("lexicon_zh_clean.tsv.gz")):
+        if len(word) == 1:
+            prev = singles.get((py, word))
+            if prev is None or sc > prev:
+                singles[(py, word)] = sc
+        elif len(word) <= 8:
+            multis.append((py, word, sc))
+    multis.sort(key=lambda item: -item[2])
+    return singles, multis
 
 
 def parse_proper_nouns_tsv(path: Path) -> Iterator[tuple[str, str, float]]:

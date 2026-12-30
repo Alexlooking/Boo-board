@@ -214,6 +214,11 @@ class EmojiPanelController(
         variantBar.visibility = View.VISIBLE
     }
 
+    fun recordExternalUse(emoji: String) {
+        catalog.recordUse(emoji)
+        recentDirty = true
+    }
+
     private fun pickEmoji(emoji: String) {
         catalog.recordUse(emoji)
         recentDirty = true

@@ -233,7 +233,7 @@ class SettingsActivity : AppCompatActivity() {
             m.extDbUnpacking -> "⏳ 后台首次解压挂载中..."
             m.extDbReady -> "✅ ${m.extWordCount}词 / 模糊${m.extFuzzyCount}" +
                 (if (m.extPrivateCount > 0) " (+私有${m.extPrivateCount})" else "") +
-                " | avg=${"%.2f".format(m.extAvgMs)}ms P95=${"%.2f".format(m.extP95Ms)}ms"
+                " | mmap=${m.extMmapMb}MB avg=${"%.2f".format(m.extAvgMs)}ms P95=${"%.2f".format(m.extP95Ms)}ms"
             else -> "未启用"
         }
         appendLine("百万扩展库: $extLine")

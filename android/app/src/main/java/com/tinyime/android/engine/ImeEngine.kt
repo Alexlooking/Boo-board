@@ -21,7 +21,8 @@ data class CandidateItem(
     val statScore: Float,
     val consumedLen: Int,
     val isUserExact: Boolean = false,
-    val isCloud: Boolean = false
+    val isCloud: Boolean = false,
+    val isEmoji: Boolean = false
 )
 
 data class EngineMetrics(
@@ -39,6 +40,7 @@ data class EngineMetrics(
     val extWordCount: Int,
     val extFuzzyCount: Int,
     val extPrivateCount: Int,
+    val extMmapMb: Int,
     val extAvgMs: Double,
     val extP95Ms: Double,
     val userWordCount: Int,
@@ -76,6 +78,7 @@ class ImeEngine(context: Context) {
     val scorer = OnnxNeuralScorer()
     val openCc = OpenCcConverter()
     val cloudClient = CloudPinyinClient()
+    val emojiSuggester = EmojiSuggester()
 
     private val fastLatencyWindow = ArrayList<Double>(64)
     private val nnLatencyWindow = ArrayList<Double>(64)
@@ -97,6 +100,7 @@ class ImeEngine(context: Context) {
                 TinyLog.i("Engine", "assets/tinyime entries=${assetDirEntries.joinToString(", ").ifEmpty { "(none)" }}")
                 runCatching {
                     userDb.warmUpCache(); decoder.loadFromAssets(appContext); scorer.loadFromAssets(appContext)
+                    emojiSuggester.loadFromAssets(appContext)
                     extDb.initFastOrBackground { decoder.invalidateCache() }
                 }.onFailure { err ->
                     lastError = "Init: ${err.javaClass.simpleName}: ${err.message}"
@@ -211,7 +215,7 @@ class ImeEngine(context: Context) {
             decoder.assetsLoaded, scorer.isReady, scorer.isPersonalModel, openCc.isLoaded, assetDirEntries,
             decoder.zhWordCount, decoder.bigramCount, decoder.enWordCount, openCc.entryCount,
             extDb.isReady, extDb.isUnpacking, extDb.entryCount, extDb.fuzzyCount, extDb.privateEntryCount,
-            extAvg, extP95, userDb.totalEntries,
+            extDb.actualMmapMb, extAvg, extP95, userDb.totalEntries,
             initElapsedMs, fastAvg, fastP95, nnAvg, nnP95, nnTimeoutCount.get(), nnSkipCount.get(),
             cloudClient.hitCount, cloudClient.failCount, cloudClient.lastProvider, cloudClient.lastError,
             maxTouchMs, readRssMb(), errors.joinToString("\n").ifEmpty { "无" }

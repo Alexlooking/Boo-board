@@ -1,6 +1,7 @@
 package com.tinyime.android.ui
 
 import android.graphics.Typeface
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -23,6 +24,8 @@ class CandidateAdapter(
     private var pendingItems: List<CandidateItem>? = null
     private val tfMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val tfRegular: Typeface = Typeface.SANS_SERIF
+
+    fun itemAt(pos: Int): CandidateItem? = items.getOrNull(pos)
 
     fun attachTo(rv: RecyclerView) {
         attachedRv = rv
@@ -54,7 +57,7 @@ class CandidateAdapter(
             override fun getNewListSize(): Int = newItems.size
             override fun areItemsTheSame(oldPos: Int, newPos: Int): Boolean {
                 val o = oldList[oldPos]; val n = newItems[newPos]
-                return o.canonical == n.canonical && o.isCloud == n.isCloud
+                return o.canonical == n.canonical && o.isCloud == n.isCloud && o.isEmoji == n.isEmoji
             }
             override fun areContentsTheSame(oldPos: Int, newPos: Int): Boolean {
                 val o = oldList[oldPos]; val n = newItems[newPos]
@@ -96,7 +99,30 @@ class CandidateAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val item = items[position]
         val ctx = holder.tv.context
+        val density = ctx.resources.displayMetrics.density
         holder.tv.text = if (item.isCloud) "☁ ${item.display}" else item.display
+        val len = item.display.length
+        if (!isGrid) {
+            val (sp, padDp, minDp) = when {
+                item.isEmoji -> Triple(22.0f, 12f, 48f)
+                len <= 5 -> Triple(20.5f, 15f, 60f)
+                len <= 8 -> Triple(18.5f, 12f, 60f)
+                len <= 12 -> Triple(16.5f, 10f, 60f)
+                else -> Triple(15.0f, 8f, 60f)
+            }
+            holder.tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            val padPx = (padDp * density).toInt()
+            holder.tv.setPadding(padPx, 0, padPx, 0)
+            holder.tv.minWidth = (minDp * density).toInt()
+        } else {
+            val sp = when {
+                item.isEmoji -> 21.0f
+                len <= 3 -> 19.0f
+                len <= 6 -> 16.5f
+                else -> 14.5f
+            }
+            holder.tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+        }
         if (position == 0) {
             holder.tv.setTextColor(ContextCompat.getColor(ctx, R.color.ime_text_primary))
             holder.tv.typeface = tfMedium

@@ -87,7 +87,9 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
 
         val snap = data
         val effBeam = when { n > 18 -> 10; n > 12 -> 12; else -> beam }
-        val extBundle = if (extDb?.isReady == true && n >= 3) extDb.lookupDecodeBundle(s, fuzzyEnabled, fuzzyLnFh) else null
+        val extBundle = if (extDb?.isReady == true && n >= 3 && (n <= 10 || FuzzyPinyinMatcher.splitBest(s).isNotEmpty())) {
+            extDb.lookupDecodeBundle(s, fuzzyEnabled, fuzzyLnFh)
+        } else null
         val dp = runCoreDp(s, n, includeUserDict, snap, fuzzyEnabled, fuzzyLnFh, effBeam, extBundle?.spans.orEmpty())
 
         val out = ArrayList<ScoredCandidate>(64); val seen = HashSet<String>(96)
@@ -150,7 +152,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
                 val userHits = calibrateUserDpEntries(sub, n, if (includeUserDict) userDb.getBoostCandidates(sub) else emptyList(), dictHits, snap)
                 if (userHits.isNotEmpty()) expandEntries(userHits, active, dp[j], snap.bigrams, maxPerBucket = maxBucket)
                 if (dictHits != null) expandEntries(dictHits, active, dp[j], snap.bigrams, maxPerBucket = maxBucket)
-                extSpans[sub]?.let { expandEntries(it, active, dp[j], snap.bigrams, maxPerBucket = maxBucket) }
+                extSpans[sub]?.let { expandEntries(it, active, dp[j], snap.bigrams, -0.75f, maxPerBucket = maxBucket) }
                 if (fuzzyEnabled) expandFuzzySub(sub, active, dp[j], snap, fuzzyLnFh, maxBucket)
             }
         }
@@ -161,12 +163,11 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
         rawS: String, rawN: Int, includeUserDict: Boolean, snap: LexiconData,
         fuzzyEnabled: Boolean, fuzzyLnFh: Boolean, beam: Int
     ): List<ScoredCandidate> {
-        val alts = TypoCorrector.generateCorrections(rawS, maxAlts = 5)
+        val alts = TypoCorrector.generateCorrections(rawS, maxAlts = 2)
         if (alts.isEmpty()) return emptyList()
-        val combined = ArrayList<ScoredCandidate>(12)
+        val combined = ArrayList<ScoredCandidate>(10)
         for ((corrPy, typoPen) in alts) {
-            val bundle = if (extDb?.isReady == true && corrPy.length >= 3) extDb.lookupDecodeBundle(corrPy, fuzzyEnabled, fuzzyLnFh) else null
-            val altDp = runCoreDp(corrPy, corrPy.length, includeUserDict, snap, fuzzyEnabled, fuzzyLnFh, minOf(beam, 10), bundle?.spans.orEmpty())
+            val altDp = runCoreDp(corrPy, corrPy.length, includeUserDict, snap, fuzzyEnabled, fuzzyLnFh, minOf(beam, 8), emptyMap())
             for (node in prune(altDp[corrPy.length], 4)) combined.add(ScoredCandidate(node.text, node.score + typoPen, rawN))
         }
         return combined.sortedByDescending { it.statScore }.take(10)

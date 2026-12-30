@@ -13,12 +13,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from v3_lexicon_utils import (
+    load_v2_splits,
     normalize_fuzzy_key,
     normalize_syllables_fuzzy,
     parse_phrase_pinyin_file,
     parse_proper_nouns_tsv,
-    parse_v2_zh_lexicon,
     parse_wanxiang_zip,
+    scale_v2_l1,
+    scale_v2_l2,
+    scale_wx_l1,
+    scale_wx_l2,
 )
 
 L1_MULTI_CAP = 150_000
@@ -28,43 +32,6 @@ L2_FUZZY_BUCKET_CAP = 16
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROPER_NOUNS_PATH = REPO_ROOT / "android/app/src/main/assets/dict/proper_nouns_polyphones.tsv"
 PASS_THROUGH_V2 = ("tinyime_fast12m_int8.onnx", "vocab_8192.json", "bigram_zh.tsv.gz", "lexicon_en.tsv.gz", "opencc_s2tw.tsv.gz")
-
-
-def scale_v2_l1(raw_sc: float) -> float:
-    clamped = max(min(raw_sc, -4.5), -16.5)
-    return round(-9.0 + ((clamped + 16.5) / 12.0) * 4.5, 4)
-
-
-def scale_v2_l2(raw_sc: float) -> float:
-    clamped = max(min(raw_sc, -8.0), -17.5)
-    return round(-10.4 + ((clamped + 17.5) / 9.5) * 2.0, 4)
-
-
-def scale_wx_l1(weight: int) -> float:
-    return round(-8.8 + (min(math.log10(1 + max(weight, 0)), 6.32) / 6.32) * 4.8, 4)
-
-
-def scale_wx_l2(tier: str, weight: int) -> float:
-    lw = math.log10(1 + max(weight, 0))
-    if tier in ("jichu", "duoyin"):
-        return round(-9.8 + (min(lw, 6.2) / 6.2) * 2.6, 4)
-    if tier == "cuoyin":
-        return round(-10.8 + (min(lw, 4.5) / 4.5) * 1.0, 4)
-    return round(-10.3 + (min(lw, 5.2) / 5.2) * 2.9, 4)
-
-
-def load_v2_splits(v2_zip: zipfile.ZipFile) -> tuple[dict[tuple[str, str], float], list[tuple[str, str, float]]]:
-    singles: dict[tuple[str, str], float] = {}
-    multis: list[tuple[str, str, float]] = []
-    for py, word, sc in parse_v2_zh_lexicon(v2_zip.read("lexicon_zh_clean.tsv.gz")):
-        if len(word) == 1:
-            prev = singles.get((py, word))
-            if prev is None or sc > prev:
-                singles[(py, word)] = sc
-        elif len(word) <= 8:
-            multis.append((py, word, sc))
-    multis.sort(key=lambda item: -item[2])
-    return singles, multis
 
 
 def assemble_v3(downloads: Path, out_dir: Path) -> None:
@@ -78,6 +45,8 @@ def assemble_v3(downloads: Path, out_dir: Path) -> None:
     print(f"[1/6] V2 loaded: singles={len(singles)}, multis={len(v2_multis)}")
 
     wx_l1: dict[tuple[str, str], float] = {}
+    wx_wt: dict[tuple[str, str], int] = {}
+    wx_zi_wt: dict[tuple[str, str], int] = {}
     l2_best: dict[tuple[str, str], float] = {}
     syl_map: dict[tuple[str, str], tuple[str, ...]] = {}
     wx_counts: dict[str, int] = defaultdict(int)
@@ -86,33 +55,52 @@ def assemble_v3(downloads: Path, out_dir: Path) -> None:
         wx_counts[tier] += 1
         key = (py, word)
         if len(word) == 1:
-            if tier == "zi" and key not in singles:
-                singles[key] = round(-15.8 + (min(math.log10(1 + weight), 7.68) / 7.68) * 2.3, 4)
+            if tier == "zi":
+                if weight > wx_zi_wt.get(key, 0):
+                    wx_zi_wt[key] = weight
+                if key not in singles:
+                    singles[key] = round(-15.8 + (min(math.log10(1 + weight), 7.68) / 7.68) * 2.3, 4)
             continue
         syl_map.setdefault(key, syls)
         if tier in ("jichu", "duoyin") and len(word) <= 6:
             sc1 = scale_wx_l1(weight)
             if sc1 > wx_l1.get(key, -99.0):
                 wx_l1[key] = sc1
+            if weight > wx_wt.get(key, 0):
+                wx_wt[key] = weight
         sc2 = scale_wx_l2(tier, weight)
         if sc2 > l2_best.get(key, -99.0):
             l2_best[key] = sc2
 
+    for key, wt in wx_zi_wt.items():
+        if key in singles and singles[key] > -13.4:
+            sc_zi = -12.0 + (min(math.log10(1 + wt), 7.68) / 7.68) * 9.0
+            singles[key] = round(0.30 * singles[key] + 0.70 * sc_zi, 4)
+
     print(f"[2/6] Wanxiang parsed in {time.perf_counter()-t0:.1f}s: {dict(wx_counts)}")
 
-    l1_scores: dict[tuple[str, str], float] = dict(wx_l1)
-    for rank, (py, word, raw_sc) in enumerate(v2_multis):
-        if len(word) <= 6 and rank < 90_000:
+    v2_rank_map = {
+        (py, word): (rank, raw_sc)
+        for rank, (py, word, raw_sc) in enumerate(v2_multis)
+        if len(word) <= 6 and rank < 90_000
+    }
+    l1_scores: dict[tuple[str, str], float] = {}
+    for key, sc_wx in wx_l1.items():
+        if key in v2_rank_map:
+            rank, raw_sc = v2_rank_map[key]
             sc_v2 = scale_v2_l1(raw_sc)
-            key = (py, word)
-            if key in wx_l1:
-                l1_scores[key] = round(0.55 * sc_v2 + 0.45 * wx_l1[key], 4) if rank < 60_000 else max(sc_v2, wx_l1[key])
-            else:
-                l1_scores[key] = sc_v2
-        elif (py, word) not in l1_scores:
+            l1_scores[key] = round(min(-3.8, max(sc_wx, sc_v2) + 0.30 * (1.0 - rank / 90_000.0)), 4)
+        else:
+            l1_scores[key] = round(sc_wx + (-0.35 if wx_wt.get(key, 0) < 3000 else 0.0), 4)
+    for key, (_, raw_sc) in v2_rank_map.items():
+        if key not in l1_scores:
+            l1_scores[key] = scale_v2_l1(raw_sc)
+    for py, word, raw_sc in v2_multis:
+        key = (py, word)
+        if key not in l1_scores:
             sc2 = scale_v2_l2(raw_sc)
-            if sc2 > l2_best.get((py, word), -99.0):
-                l2_best[(py, word)] = sc2
+            if sc2 > l2_best.get(key, -99.0):
+                l2_best[key] = sc2
 
     for py, word, sc in parse_proper_nouns_tsv(PROPER_NOUNS_PATH):
         key = (py, word)
@@ -152,8 +140,8 @@ def assemble_v3(downloads: Path, out_dir: Path) -> None:
             if key in l1_pairs:
                 continue
             syl_map.setdefault(key, syls)
-            if -8.20 > l2_best.get(key, -99.0):
-                l2_best[key] = -8.20
+            if -10.20 > l2_best.get(key, -99.0):
+                l2_best[key] = -10.20
                 pp_added += 1
 
     ext_grouped: dict[str, list[tuple[str, int, tuple[str, ...] | None]]] = defaultdict(list)
@@ -161,13 +149,13 @@ def assemble_v3(downloads: Path, out_dir: Path) -> None:
         if key in l1_pairs:
             continue
         py, word = key
-        sc_int = max(-1080, min(-720, int(round(sc_f * 100))))
+        sc_int = max(-1080, min(-800, int(round(sc_f * 100))))
         ext_grouped[py].append((word, sc_int, syl_map.get(key)))
 
     ext_rows: list[tuple[str, str, int]] = []
     fuzzy_best: dict[tuple[str, str], int] = {}
     for py, word, sc_f in l1_multis:
-        sc_fuz = max(-920, min(-700, int(round((sc_f - 1.20) * 100))))
+        sc_fuz = max(-940, min(-720, int(round((sc_f - 1.20) * 100))))
         fpys = {normalize_fuzzy_key(py)}
         if (py, word) in syl_map:
             fpys.add(normalize_syllables_fuzzy(syl_map[(py, word)]))
@@ -204,8 +192,8 @@ def assemble_v3(downloads: Path, out_dir: Path) -> None:
     con.executescript(
         "PRAGMA page_size=4096; PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA temp_store=MEMORY;"
         "CREATE TABLE meta(k TEXT PRIMARY KEY,v TEXT NOT NULL) WITHOUT ROWID;"
-        "CREATE TABLE ext_words(py TEXT NOT NULL,word TEXT NOT NULL,sc INTEGER NOT NULL,PRIMARY KEY(py,word)) WITHOUT ROWID;"
-        "CREATE TABLE ext_fuzzy(fpy TEXT NOT NULL,word TEXT NOT NULL,sc INTEGER NOT NULL,PRIMARY KEY(fpy,word)) WITHOUT ROWID;"
+        "CREATE TABLE ext_words(py TEXT NOT NULL,word TEXT NOT NULL,sc INTEGER NOT NULL,PRIMARY KEY(py,sc DESC,word)) WITHOUT ROWID;"
+        "CREATE TABLE ext_fuzzy(fpy TEXT NOT NULL,word TEXT NOT NULL,sc INTEGER NOT NULL,PRIMARY KEY(fpy,sc DESC,word)) WITHOUT ROWID;"
     )
     con.executemany("INSERT INTO ext_words(py,word,sc) VALUES(?,?,?)", ext_rows)
     con.executemany("INSERT INTO ext_fuzzy(fpy,word,sc) VALUES(?,?,?)", fuzzy_rows)
@@ -252,6 +240,13 @@ def verify_v3(l1_rows: list[tuple[str, str, float]], l1_multis: list[tuple[str, 
     assert l1_by_py["bushi"][0][0] == "不是", f"Expected bushi Top-1='不是', got {l1_by_py['bushi'][:3]}"
     assert any(w == "乱" for w, _ in l1_by_py["luan"][:3]), f"Expected '乱' in top luan singles: {l1_by_py['luan'][:5]}"
 
+    for py, want in [("qianbao", "钱包"), ("huoguo", "火锅"), ("heshui", "喝水"), ("maicai", "买菜"),
+                     ("xiaban", "下班"), ("fangjia", "放假"), ("dagong", "打工"), ("nanguo", "难过"),
+                     ("zhaji", "炸鸡")]:
+        assert l1_by_py[py] and l1_by_py[py][0][0] == want, f"L1 Top-1 mismatch for {py}: {l1_by_py.get(py, [])[:3]}"
+    assert "烧饼" in [w for w, _ in l1_by_py["shaobing"][:2]], f"shaobing Top-2 missing 烧饼: {l1_by_py['shaobing'][:3]}"
+    assert {"没事", "美食"}.issubset({w for w, _ in l1_by_py["meishi"][:2]}), f"meishi Top-2 mismatch: {l1_by_py['meishi'][:3]}"
+
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     def lookup(py: str) -> list[str]:
         rows = [(w, sc) for w, sc in l1_by_py.get(py, [])]
@@ -261,6 +256,9 @@ def verify_v3(l1_rows: list[tuple[str, str, float]], l1_multis: list[tuple[str, 
         rows += [(w, sc / 100.0 - 1.15) for w, sc in con.execute("SELECT word,sc FROM ext_fuzzy WHERE fpy=? ORDER BY sc DESC LIMIT 10", (fp,))]
         rows.sort(key=lambda x: -x[1])
         return [w for w, _ in rows]
+
+    assert lookup("duide")[0] == "对的", f"duide Top-1 expected 对的, got {lookup('duide')[:4]}"
+    assert "杓秉" not in lookup("shaobing")[:3], f"shaobing Top-3 polluted: {lookup('shaobing')[:4]}"
 
     for py, want in [("bushi", "布什"), ("busi", "布什"), ("bilu", "秘鲁"), ("luan", "六安"), ("bengbu", "蚌埠"),
                      ("shichahai", "什刹海"), ("sicahai", "什刹海"), ("sugeladi", "苏格拉底"), ("aiyinsitan", "爱因斯坦"),

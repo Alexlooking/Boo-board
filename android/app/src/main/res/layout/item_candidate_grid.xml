@@ -2,11 +2,11 @@
 <TextView xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/tvCandidate"
     android:layout_width="match_parent"
-    android:layout_height="48dp"
+    android:layout_height="44dp"
     android:background="@drawable/bg_candidate_strip_item"
     android:ellipsize="end"
     android:gravity="center"
     android:maxLines="1"
-    android:paddingHorizontal="6dp"
+    android:paddingHorizontal="4dp"
     android:textColor="@color/ime_text_candidate"
-    android:textSize="19.5sp" />
+    android:textSize="18.5sp" />

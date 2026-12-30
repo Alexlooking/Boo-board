@@ -20,7 +20,7 @@
 
 ## 项目简介
 
-**Boo-board** 是一个从零训练超小参数语言模型、主打**端侧完全离线低延迟推理**与**个人用语习惯自适应**的输入法项目。整个端侧资源包预算控制在 **80–100 MB** 上限内（当前 **V3 双层离线资产包 `tinyime_assets_v3.zip` 压缩后约 `60.01 MB`**，核心模型仅 **15.61 MB**），当前已完成并持续迭代 **Android 客户端（`v2.2.0`）**，后续将向 macOS 与 Windows 扩展。
+**Boo-board** 是一个从零训练超小参数语言模型、主打**端侧完全离线低延迟推理**与**个人用语习惯自适应**的输入法项目。整个端侧资源包预算控制在 **80–100 MB** 上限内（当前 **V3 双层离线资产包 `tinyime_assets_v3.zip` 压缩后约 `60.34 MB`**，核心模型仅 **15.61 MB**），当前已完成并持续迭代 **Android 客户端（`v2.3.0`）**，后续将向 macOS 与 Windows 扩展。
 
 与依赖云端重度大模型预测或固定静态词库的常规方案不同，Boo-board 采用**「L1 内存热词 + L2 百万级模糊音 SQLite 扩展库 + 端侧 12.6M 神经网络异步重排 + 本地私有词频自学习」**架构：在保持毫秒级首拍响应与低内存占用的同时，覆盖百万专有名词与多音字读法，并让个人高频词与群聊习惯始终留在本地设备。
 
@@ -42,7 +42,7 @@
 ### 3. 仿 Gboard 多形态键盘、Emoji 与分类符号页
 - **暗/亮色自适应 5 行 Gboard 样式**：对齐日常打字比例的数字顶栏、上滑输入标点、空格键左右滑动移动光标、全宽扁平候选栏与顶部浮动拼音标签。
 - **多形态自适应布局**：支持自由高度调节（`220–360 dp`）、左右单手模式，以及**小窗模式自动识别与悬浮切换**（检测 HyperOS/Android 自由小窗自动进入 `18dp` 圆角悬浮卡片；离开小窗后自动恢复常规停靠模式），并支持底部 `⤡` 手柄与设置滑块进行 **`72%–138%` 锁比例拖拽缩放**与横竖屏独立坐标记忆。
-- **剪贴板、Unicode 16.0 Emoji 与 `Ω` 符号面板**：内置支持置顶与一键清空非置顶项的剪贴板卡片；Emoji 面板集成官方 **Unicode Emoji 16.0** 全量数据（10 个 Tab、1,906 个基础 Emoji、323 项 5 档肤色长按选择）；顶部工具栏新增 **`Ω` 分类 Unicode 符号页**（常用 + 数学/货币/希腊字母/箭头/标点/序号/上下标/几何图形/单位/音标/制表符共 **11+1 个分类、658 个符号**）。
+- **剪贴板、Unicode 16.0 Emoji、离线联想与 `Ω` 符号面板**：内置支持置顶与一键清空非置顶项的剪贴板卡片；Emoji 面板集成官方 **Unicode Emoji 16.0** 全量数据（10 个 Tab、1,906 个基础 Emoji、323 项 5 档肤色长按选择），支持根据中文拼音与词意在候选栏首屏即时联想 `1–2` 个相关 Emoji；长词组采用仿 Gboard 首候选无省略全览 + 短前缀/单字混排网格；顶部工具栏新增 **`Ω` 分类 Unicode 符号页**（常用 + 11 个分类共 **658 个符号**）。
 
 ### 4. 严格隐私边界与本地自学习
 - **本地离线导入/导出**：支持在 App 内完全离线导入自定义 `.onnx` 模型、`.db` 私有扩展词库或 `.tsv` / `.zip` 个人词表包，以及一键将本机累积的个人习惯词库导出为 `.tsv` 备份，覆盖升级或更换设备不丢失词频记忆。
@@ -73,16 +73,16 @@ flowchart LR
 |---|---|---|
 | `tinyime_fast12m_int8.onnx` | 从零训练的 12.6M 端侧 INT8 神经重排模型 | `15.61 MB`（6L / d=384 / 8192 词表） |
 | `lexicon_zh_clean.tsv.gzbin` | L1 高频简体热词 + `24,076` 单字底座 | `1.79 MB`（`150,000` 热词 + `24,076` 单字） |
-| `ext_lexicon.db.gzbin` | L2 只读 SQLite 百万扩展词库（首次启动后台解压约 `88.46 MB`） | `38.49 MB`（`1,885,952` 词 + `1,231,609` 模糊音） |
+| `ext_lexicon.db.gzbin` | L2 只读 SQLite 百万扩展词库（首次启动后台解压约 `88.71 MB`） | `38.80 MB`（`1,888,898` 词 + `1,231,608` 模糊音） |
 | `polyphone_chars.tsv` | Unicode `Unihan` 全量多音单字补丁（仓内内置） | `111.4 KB`（`10,480` 字 / `778` 多音字） |
 | `proper_nouns_polyphones.tsv` | 精选专有名词与易错多音词组（仓内内置） | `19.0 KB`（`938` 条） |
 | `bigram_zh.tsv.gzbin` | 二元统计语言模型首拍召回表 | `5.53 MB`（端侧载入 `80,000` 条二元组） |
 | `lexicon_en.tsv.gzbin` | 基础英文词典（用于 `En / 中` 英文输入） | `0.25 MB`（端侧载入 `30,000` 词） |
 | `opencc_s2tw.tsv.gzbin` | 简转繁映射表（切换繁体时懒加载） | `156,717` 条规则 |
 | `vocab_8192.json` | 端侧神经网络字符词表（语料覆盖率 100%） | `8,192` tokens |
-| `unicode_emoji.tsv` / `unicode_symbols.tsv` | 官方 Unicode Emoji 16.0 与分类符号集（仓内内置） | `51.5 KB`（1,906 Emoji）/ `2.4 KB`（658 符号） |
+| `unicode_emoji.tsv` / `emoji_keywords_zh.tsv` / `unicode_symbols.tsv` | 官方 Unicode Emoji 16.0、CLDR 中文关键词联想与分类符号集（仓内内置） | `51.5 KB`（1,906 Emoji）/ `84.1 KB`（5,066 联想）/ `2.4 KB`（658 符号） |
 
-> V3 离线资产压缩包 `tinyime_assets_v3.zip` 合计 **`60.01 MB`**，仍在 **80–100 MB** 预设端侧资产包预算内；若离线导入自定义微调模型或私有扩展 `.db`，也仅在本地替换或并挂读取，不回传云端。
+> V3 离线资产压缩包 `tinyime_assets_v3.zip` 合计 **`60.34 MB`**，仍在 **80–100 MB** 预设端侧资产包预算内；若离线导入自定义微调模型或私有扩展 `.db`，也仅在本地替换或并挂读取，不回传云端。
 
 ---
 
@@ -185,7 +185,7 @@ Boo-board/
 |---|---|---|
 | [`amzxyz/rime_wanxiang`](https://github.com/amzxyz/rime_wanxiang) | 基础/多音/地名/名人/艺人拼音词库与单字表扩展来源 | **CC-BY-4.0** |
 | [`mozillazg/phrase-pinyin-data`](https://github.com/mozillazg/phrase-pinyin-data) | 多音词组注音校验与长尾词条拼音补充 | **MIT** |
-| [Unicode `Unihan` & `Emoji 16.0`](https://www.unicode.org/) | 全量汉字多音读音、Emoji 16.0 分组与肤色变体 | **Unicode License v3** |
+| [Unicode `Unihan` & `Emoji 16.0` & `CLDR`](https://www.unicode.org/) | 全量汉字多音读音、Emoji 16.0 分组肤色与 CLDR 中文 Emoji 关键词 | **Unicode License v3** |
 | [`BYVoid/OpenCC`](https://github.com/BYVoid/OpenCC) | `s2tw` 简体至繁体中文转换规则表 | **Apache-2.0** |
 
 ---
@@ -194,7 +194,7 @@ Boo-board/
 
 ### 项目路线图
 - [x] **Phase 0–2 · 算法与基座验证**：完成本地 CLI 沙盘、80M 预算内的 12.6M / 26M 模型从零预训练与 INT8 量化导出。
-- [x] **Phase 3 · Android 端侧客户端（`v2.2.0`）**：完成仿 Gboard 5 行布局、模糊音/简拼/QWERTY 邻键容错、单字组词记忆、小窗自动悬浮与比例缩放、Unicode 16.0 全量 Emoji、**双层 15 万 L1 + 188 万 L2 模糊音 SQLite 离线词库**、全量 `Unihan` 多音字、**仿 Gboard 一/二级符号键盘与 `Ω` 分类 Unicode 符号页**、离线 `.onnx`/`.db`/`.tsv` 导入与 Markdown 诊断导出。
+- [x] **Phase 3 · Android 端侧客户端（`v2.3.0`）**：完成仿 Gboard 5 行布局与长句无省略候选条、模糊音/简拼/QWERTY 邻键容错、单字组词记忆、小窗自动悬浮与比例缩放、Unicode 16.0 全量 Emoji 与离线中文拼音联想、**双层 15 万 L1 + 188 万 L2 聚簇索引模糊音 SQLite 离线词库**、全量 `Unihan` 多音字、**仿 Gboard 一/二级符号键盘与 `Ω` 分类 Unicode 符号页**、离线 `.onnx`/`.db`/`.tsv` 导入与 Markdown 诊断导出。
 - [ ] **Phase 4 · macOS 桌面客户端**：基于 `InputMethodKit` 构建，直接复用同一套 12.6M ONNX 模型、全拼/二元组词库与个人 `.tsv` 词表。
 - [ ] **Phase 5 · 离线优先多端异步同步**：设计端对端加密（E2EE）的 CRDT OpLog + 混合逻辑时钟（HLC）同步协议，在弱网下异步合并手机与电脑端的个人词频记忆。
 - [ ] **Phase 6 · Windows 桌面客户端**：基于 TSF（Text Services Framework）实现相同词库与推理引擎接入。
