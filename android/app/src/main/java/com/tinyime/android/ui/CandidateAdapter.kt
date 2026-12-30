@@ -123,7 +123,7 @@ class CandidateAdapter(
             }
             holder.tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         }
-        if (position == 0) {
+        if (position == 0 && item.consumedLen > 0) {
             holder.tv.setTextColor(ContextCompat.getColor(ctx, R.color.ime_text_primary))
             holder.tv.typeface = tfMedium
         } else {

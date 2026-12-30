@@ -28,7 +28,8 @@ data class SmallWindowSignal(
 object SmallWindowDetector {
 
     private val matrixVals = FloatArray(9)
-    private var lastLoggedSig = ""
+    private var lastInitSig = ""
+    private var lastCursorSig = ""
 
     fun detectImmediate(
         service: InputMethodService,
@@ -52,13 +53,16 @@ object SmallWindowDetector {
             decorConstrained -> SmallWindowSignal(true, "ime_win_constrained")
             else -> SmallWindowSignal(false, "normal_init")
         }
-        TinyLog.i(
-            "WinDetect",
-            "init pkg=$focusedPkg ffState=$ffState ffPkgs=${ffPkgs.joinToString("/")} " +
-                "ext=${extraKeys.take(6).joinToString(",")} decorW=$decorW/$realW -> " +
-                "${result.isSmallWindow}(${result.reason})"
-        )
-        lastLoggedSig = "$focusedPkg|${result.isSmallWindow}|${result.reason}"
+        val initSig = "$focusedPkg|${result.isSmallWindow}|${result.reason}|$ffState"
+        if (initSig != lastInitSig) {
+            lastInitSig = initSig
+            TinyLog.i(
+                "WinDetect",
+                "init pkg=$focusedPkg ffState=$ffState ffPkgs=${ffPkgs.joinToString("/")} " +
+                    "ext=${extraKeys.take(6).joinToString(",")} decorW=$decorW/$realW -> " +
+                    "${result.isSmallWindow}(${result.reason})"
+            )
+        }
         return result
     }
 
@@ -111,8 +115,8 @@ object SmallWindowDetector {
         } ?: return null
 
         val sig = "$focusedPkg|${result.isSmallWindow}|${result.reason}"
-        if (sig != lastLoggedSig) {
-            lastLoggedSig = sig
+        if (sig != lastCursorSig) {
+            lastCursorSig = sig
             val ew = screenEditorRect?.width()?.toInt() ?: -1
             TinyLog.i(
                 "WinDetect",

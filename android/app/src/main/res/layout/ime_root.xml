@@ -143,6 +143,17 @@
                         android:orientation="horizontal"
                         android:visibility="gone">
 
+                        <TextView
+                            android:id="@+id/btnDismissSuggest"
+                            android:layout_width="38dp"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/bg_candidate_strip_item"
+                            android:gravity="center"
+                            android:text="◀"
+                            android:textColor="@color/ime_text_secondary"
+                            android:textSize="13sp"
+                            android:visibility="gone" />
+
                         <androidx.recyclerview.widget.RecyclerView
                             android:id="@+id/rvCandidates"
                             android:layout_width="0dp"

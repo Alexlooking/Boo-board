@@ -11,13 +11,15 @@ import kotlin.math.exp
 import kotlin.math.ln
 
 data class UserWordEntry(val pinyin: String, val word: String, val freq: Int, val lastTs: Long)
+data class UserBigramEntry(val prevWord: String, val nextWord: String, val freq: Int, val lastTs: Long)
 
 /**
- * L1 local personal dictionary backed by ConcurrentHashMap (full pinyin + initials) and async SQLite WAL.
+ * L1 local personal dictionary & personal bigram store backed by ConcurrentHashMap and async SQLite WAL.
  */
-class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.db", null, 1) {
+class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.db", null, 2) {
     private val cache = ConcurrentHashMap<String, MutableMap<String, UserWordEntry>>()
     private val abbrCache = ConcurrentHashMap<String, MutableMap<String, UserWordEntry>>()
+    private val bigramCache = ConcurrentHashMap<String, MutableMap<String, UserBigramEntry>>()
     private val writeExec = Executors.newSingleThreadExecutor { r ->
         Thread(r, "booboard-userdb").apply { isDaemon = true }
     }
@@ -43,12 +45,29 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
             )
             """.trimIndent()
         )
+        createBigramTable(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createBigramTable(db)
+    }
+
+    private fun createBigramTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS user_bigrams (
+                prev_word TEXT NOT NULL,
+                next_word TEXT NOT NULL,
+                freq INTEGER NOT NULL,
+                last_ts INTEGER NOT NULL,
+                PRIMARY KEY (prev_word, next_word)
+            )
+            """.trimIndent()
+        )
+    }
 
     fun warmUpCache() {
-        cache.clear(); abbrCache.clear()
+        cache.clear(); abbrCache.clear(); bigramCache.clear()
         var count = 0
         readableDatabase.rawQuery("SELECT pinyin, word, freq, last_ts FROM user_words", null).use { cur ->
             while (cur.moveToNext()) {
@@ -59,8 +78,19 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
                 count++
             }
         }
+        var bgCount = 0
+        runCatching {
+            readableDatabase.rawQuery("SELECT prev_word, next_word, freq, last_ts FROM user_bigrams", null).use { cur ->
+                while (cur.moveToNext()) {
+                    val prev = cur.getString(0); val next = cur.getString(1)
+                    bigramCache.getOrPut(prev) { ConcurrentHashMap() }[next] =
+                        UserBigramEntry(prev, next, cur.getInt(2), cur.getLong(3))
+                    bgCount++
+                }
+            }
+        }
         totalEntries = count
-        TinyLog.i("UserDb", "Warmed up $count personal entries (${abbrCache.size} abbr keys)")
+        TinyLog.i("UserDb", "Warmed up $count personal entries (${abbrCache.size} abbr, $bgCount bigrams)")
     }
 
     private fun indexAbbr(entry: UserWordEntry) {
@@ -69,13 +99,29 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         abbrCache.getOrPut(abbr) { ConcurrentHashMap() }[entry.word] = entry
     }
 
+    private fun decayedScore(freq: Int, lastTs: Long, nowMs: Long, scale: Double = 1.2, maxVal: Float = 3.5f): Float {
+        val ageDays = ((nowMs - lastTs).coerceAtLeast(0L)) / 86_400_000.0
+        return (scale * ln(1.0 + freq) * exp(-0.02 * ageDays)).toFloat().coerceAtMost(maxVal)
+    }
+
     private fun scoreBucket(bucket: Map<String, UserWordEntry>?, nowMs: Long): List<Pair<String, Float>> {
         if (bucket.isNullOrEmpty()) return emptyList()
-        return bucket.values.map { e ->
+        return bucket.values.map { e -> e.word to decayedScore(e.freq, e.lastTs, nowMs) }
+            .sortedByDescending { it.second }
+    }
+
+    fun getStrongPinnedCandidate(pinyin: String, nowMs: Long = System.currentTimeMillis()): Pair<String, Float>? {
+        val bucket = cache[pinyin] ?: return null
+        var best: Pair<String, Float>? = null
+        for (e in bucket.values) {
+            if (e.word.length < 2) continue
             val ageDays = ((nowMs - e.lastTs).coerceAtLeast(0L)) / 86_400_000.0
-            val score = (1.2 * ln(1.0 + e.freq) * exp(-0.02 * ageDays)).toFloat().coerceAtMost(3.5f)
-            e.word to score
-        }.sortedByDescending { it.second }
+            if ((e.freq >= 4 && ageDays <= 21.0) || e.freq >= 8) {
+                val sc = decayedScore(e.freq, e.lastTs, nowMs)
+                if (best == null || sc > best.second) best = e.word to sc
+            }
+        }
+        return best
     }
 
     fun getBoostCandidates(pinyin: String, nowMs: Long = System.currentTimeMillis()): List<Pair<String, Float>> =
@@ -83,6 +129,20 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
 
     fun getAbbrBoostCandidates(abbr: String, nowMs: Long = System.currentTimeMillis()): List<Pair<String, Float>> =
         scoreBucket(abbrCache[abbr], nowMs)
+
+    fun hasBigramHead(prevWord: String): Boolean = bigramCache[prevWord]?.isNotEmpty() == true
+
+    fun getBigramBonus(prevWord: String, nextWord: String, nowMs: Long = System.currentTimeMillis()): Float {
+        val e = bigramCache[prevWord]?.get(nextWord) ?: return 0f
+        return decayedScore(e.freq, e.lastTs, nowMs, scale = 0.75, maxVal = 2.4f)
+    }
+
+    fun getNextWords(prevWord: String, limit: Int = 5, nowMs: Long = System.currentTimeMillis()): List<String> {
+        val bucket = bigramCache[prevWord] ?: return emptyList()
+        return bucket.values
+            .sortedByDescending { decayedScore(it.freq, it.lastTs, nowMs, scale = 0.75, maxVal = 2.4f) }
+            .take(limit).map { it.nextWord }
+    }
 
     fun recordCommit(pinyin: String, word: String, boostWeight: Int = 1) {
         if (pinyin.isBlank() || word.isBlank()) return
@@ -105,6 +165,43 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         }
     }
 
+    fun recordBigram(prevWord: String, nextWord: String) {
+        val pw = prevWord.trim(); val nw = nextWord.trim()
+        if (pw.isEmpty() || nw.isEmpty() || pw.length > 8 || nw.length > 8) return
+        val now = System.currentTimeMillis()
+        val bucket = bigramCache.getOrPut(pw) { ConcurrentHashMap() }
+        val nextFreq = (bucket[nw]?.freq ?: 0) + 1
+        bucket[nw] = UserBigramEntry(pw, nw, nextFreq, now)
+        writeExec.execute {
+            runCatching {
+                val cv = ContentValues().apply {
+                    put("prev_word", pw); put("next_word", nw); put("freq", nextFreq); put("last_ts", now)
+                }
+                writableDatabase.insertWithOnConflict("user_bigrams", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }.onFailure { err -> TinyLog.e("UserDb", "recordBigram failed", err) }
+        }
+    }
+
+    fun penalizeBigram(prevWord: String, nextWord: String) {
+        val bucket = bigramCache[prevWord] ?: return
+        val prev = bucket[nextWord] ?: return
+        val nextFreq = prev.freq - 2
+        if (nextFreq <= 0) {
+            bucket.remove(nextWord)
+            writeExec.execute {
+                runCatching { writableDatabase.delete("user_bigrams", "prev_word=? AND next_word=?", arrayOf(prevWord, nextWord)) }
+            }
+        } else {
+            bucket[nextWord] = prev.copy(freq = nextFreq)
+            writeExec.execute {
+                runCatching {
+                    val cv = ContentValues().apply { put("freq", nextFreq) }
+                    writableDatabase.update("user_bigrams", cv, "prev_word=? AND next_word=?", arrayOf(prevWord, nextWord))
+                }
+            }
+        }
+    }
+
     fun batchImport(entries: List<Triple<String, String, Int>>): Int {
         val now = System.currentTimeMillis()
         val accepted = ArrayList<UserWordEntry>(minOf(entries.size, 12000))
@@ -117,8 +214,7 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
             val prev = bucket[w]
             val freq = maxOf(prev?.freq ?: 0, rawFreq.coerceIn(1, 8))
             val entry = UserWordEntry(py, w, freq, now)
-            bucket[w] = entry
-            indexAbbr(entry)
+            bucket[w] = entry; indexAbbr(entry)
             if (prev == null) totalEntries++
             accepted.add(entry)
         }
@@ -155,8 +251,7 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
             }
         } else {
             val updated = prev.copy(freq = nextFreq)
-            bucket[word] = updated
-            indexAbbr(updated)
+            bucket[word] = updated; indexAbbr(updated)
             writeExec.execute {
                 runCatching {
                     val cv = ContentValues().apply { put("freq", nextFreq) }
@@ -169,20 +264,20 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
     fun exportAllEntries(): List<UserWordEntry> {
         val out = ArrayList<UserWordEntry>(totalEntries.coerceAtLeast(16))
         readableDatabase.rawQuery(
-            "SELECT pinyin, word, freq, last_ts FROM user_words ORDER BY freq DESC, last_ts DESC",
-            null
+            "SELECT pinyin, word, freq, last_ts FROM user_words ORDER BY freq DESC, last_ts DESC", null
         ).use { cur ->
-            while (cur.moveToNext()) {
-                out.add(UserWordEntry(cur.getString(0), cur.getString(1), cur.getInt(2), cur.getLong(3)))
-            }
+            while (cur.moveToNext()) out.add(UserWordEntry(cur.getString(0), cur.getString(1), cur.getInt(2), cur.getLong(3)))
         }
         return out
     }
 
     fun clearAll() {
-        cache.clear(); abbrCache.clear(); totalEntries = 0
+        cache.clear(); abbrCache.clear(); bigramCache.clear(); totalEntries = 0
         writeExec.execute {
-            runCatching { writableDatabase.delete("user_words", null, null) }
+            runCatching {
+                writableDatabase.delete("user_words", null, null)
+                writableDatabase.delete("user_bigrams", null, null)
+            }
         }
     }
 }

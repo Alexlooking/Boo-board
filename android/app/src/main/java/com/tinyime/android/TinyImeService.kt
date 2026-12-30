@@ -7,15 +7,13 @@ import android.inputmethodservice.InputMethodService
 import android.view.*
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
-import android.widget.TextView
-import androidx.recyclerview.widget.*
 import com.tinyime.android.engine.*
 import com.tinyime.android.ui.*
 import kotlinx.coroutines.*
 
 /**
- * Main InputMethodService connecting segmented composing, auto-learning, cloud Pinyin lookup,
- * fixed/one-handed/floating modes, clipboard, and emoji panels.
+ * Main InputMethodService connecting clean-context unified decoding, post-commit next-word
+ * association, calibrated 12.6M ONNX rerank, cloud lookup, floating/one-handed layouts, and telemetry.
  */
 class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -25,17 +23,9 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
 
     private var keyboardView: GboardKeyboardView? = null
     private var panelController: KeyboardPanelController? = null
-    private var tvComposing: TextView? = null
-    private var toolbarRow: View? = null
-    private var candidateContainer: View? = null
-    private var btnTradToggle: TextView? = null
-    private var btnLangMode: TextView? = null
-    private var tvModelBadge: TextView? = null
-    private lateinit var stripAdapter: CandidateAdapter
-    private lateinit var expandedAdapter: CandidateAdapter
+    private var barController: CandidateBarController? = null
 
     private var currentCandidates: List<CandidateItem> = emptyList()
-    private var displayedStrip: List<CandidateItem> = emptyList()
     private var langMode = InputLangMode.ZH_HANS
     private var lastZhMode = InputLangMode.ZH_HANS
     private var page = KeyboardPage.ALPHA
@@ -44,11 +34,8 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
     private var enterIcon = KeyIcon.ENTER
     private var rescoreJob: Job? = null
     private var cloudJob: Job? = null
-    private var lastPkg = ""
-    private var lastFieldId = -1
-    private var lastCommitPinyin = ""
-    private var lastCommitCanonical = ""
-    private var lastCommitAtMs = 0L
+    private var lastPkg = ""; private var lastFieldId = -1
+    private var prevLoggedPkg = ""; private var prevLoggedRestart = false
     private val tmpFloatRect = Rect()
     private val clipManager by lazy { getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager }
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { panelController?.captureClipboard(clipManager) }
@@ -63,51 +50,33 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
             langMode = InputLangMode.ZH_HANT; lastZhMode = InputLangMode.ZH_HANT
             serviceScope.launch { engine.ensureOpenCcLoaded() }
         }
-        serviceScope.launch { engine.initAsync(); updateModelBadge() }
+        serviceScope.launch { engine.initAsync(); barController?.updateModelBadge(isSecureInput) }
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onComputeInsets(outInsets: Insets) {
-        super.onComputeInsets(outInsets)
-        val pc = panelController ?: return
+        super.onComputeInsets(outInsets); val pc = panelController ?: return
         val decorH = window?.window?.decorView?.height ?: 0
-        InputHostHelper.applyImeInsets(
-            outInsets, decorH, pc.isFloating(),
-            pc.getFloatingCardRectInWindow(tmpFloatRect), tmpFloatRect, pc.composingTabHeightPx()
-        )
+        InputHostHelper.applyImeInsets(outInsets, decorH, pc.isFloating(), pc.getFloatingCardRectInWindow(tmpFloatRect), tmpFloatRect, pc.composingTabHeightPx())
     }
 
     override fun onCreateInputView(): View {
         val themedCtx = ContextThemeWrapper(this, R.style.Theme_TinyIME)
         val root = LayoutInflater.from(themedCtx).inflate(R.layout.ime_root, null)
         keyboardView = root.findViewById(R.id.keyboardView)
-        tvComposing = root.findViewById(R.id.tvComposing)
-        toolbarRow = root.findViewById(R.id.toolbarRow)
-        candidateContainer = root.findViewById(R.id.candidateContainer)
-        btnTradToggle = root.findViewById(R.id.btnTradToggle)
-        btnLangMode = root.findViewById(R.id.btnLangMode)
-        tvModelBadge = root.findViewById(R.id.tvModelBadge)
-
-        stripAdapter = CandidateAdapter(isGrid = false) { onCandidatePicked(it) }
-        expandedAdapter = CandidateAdapter(isGrid = true) { onCandidatePicked(it) }
-        root.findViewById<RecyclerView>(R.id.rvCandidates).apply { layoutManager = LinearLayoutManager(themedCtx, RecyclerView.HORIZONTAL, false); adapter = stripAdapter; stripAdapter.attachTo(this) }
-        root.findViewById<RecyclerView>(R.id.rvExpandedCandidates).apply {
-            layoutManager = GridLayoutManager(themedCtx, 5).apply { spanSizeLookup = CandidateBarShaper.createSpanLookup(expandedAdapter) }
-            adapter = expandedAdapter; expandedAdapter.attachTo(this)
-        }
+        barController = CandidateBarController(
+            root, themedCtx, engine, ::onCandidatePicked,
+            { session.clearSuggestions(); updateCandidateUi() },
+            ::toggleTraditional, ::toggleZhEn, ::openSettings, { requestHideSelf(0) }
+        )
         keyboardView?.apply { listener = this@TinyImeService; previewOverlay = root.findViewById(R.id.keyPreviewOverlay); onTouchLatencyMs = { engine.recordTouchLatency(it) } }
         panelController = KeyboardPanelController(
-            root = root, context = themedCtx, prefs = prefs,
-            onCommitText = { commitCurrentOrDirect(it) }, onBackspace = { handleBackspace() },
-            onToggleTrad = { toggleTraditional() }, onFilterChanged = { refreshExpandedList() },
-            onOpenSettings = { openSettings() }, onLayoutChanged = { window?.window?.decorView?.requestLayout() }
+            root, themedCtx, prefs, ::commitCurrentOrDirect, ::handleBackspace, ::toggleTraditional, ::openSettings,
+            { single -> barController?.renderExpanded(currentCandidates, session.remainingText(), singleCharOnly = single, isSecure = isSecureInput, langMode = langMode) },
+            { window?.window?.decorView?.requestLayout() }
         )
-        root.findViewById<View>(R.id.btnTradToggle).setOnClickListener { toggleTraditional() }
-        root.findViewById<View>(R.id.btnLangMode).setOnClickListener { toggleZhEn() }
-        root.findViewById<View>(R.id.btnSettings).setOnClickListener { openSettings() }
-        root.findViewById<View>(R.id.btnHideKeyboard).setOnClickListener { requestHideSelf(0) }
-        panelController?.captureClipboard(clipManager); applyUserPrefs(); refreshKeyboardUi(); updateModelBadge()
+        panelController?.captureClipboard(clipManager); applyUserPrefs(); refreshKeyboardUi()
         return root
     }
 
@@ -118,31 +87,29 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         val hasHostText = !currentInputConnection?.getTextBeforeCursor(1, 0).isNullOrEmpty() || (info?.initialSelStart ?: 0) > 0
         val keep = samePkgRestart && newField == lastFieldId && newSec == isSecureInput && session.isNotEmpty() && hasHostText
         lastPkg = newPkg; lastFieldId = newField; isSecureInput = newSec; enterIcon = InputHostHelper.resolveEnterIcon(info)
-        TinyLog.i("IME", "StartInput pkg=$newPkg restart=$restarting keep=$keep rem=${session.remainingText().length}")
-        if (!keep) clearDecodingState(clearSession = true)
+        if (newPkg != prevLoggedPkg || restarting != prevLoggedRestart || keep) {
+            TinyLog.i("IME", "StartInput pkg=$newPkg restart=$restarting keep=$keep rem=${session.remainingText().length}")
+            prevLoggedPkg = newPkg; prevLoggedRestart = restarting
+        }
+        if (!keep) { clearDecodingState(clearSession = true); session.clearSuggestions() }
         page = KeyboardPage.ALPHA; shifted = false
         val winSig = SmallWindowDetector.detectImmediate(this, info, panelController?.isFloating() == true)
         val preserveAutoFloat = samePkgRestart && panelController?.isFloating() == true && !winSig.isSmallWindow
         panelController?.apply { showPanel(ActivePanel.KEYBOARD); reloadFromPrefs(false); onInputStart(winSig.isSmallWindow, winSig.editorCenterX, !keep, preserveAutoFloat); captureClipboard(clipManager) }
         SmallWindowDetector.requestCursorUpdatesSafely(currentInputConnection)
-        applyUserPrefs(); refreshKeyboardUi(); updateCandidateUi(); updateModelBadge()
+        applyUserPrefs(); refreshKeyboardUi(); updateCandidateUi()
     }
 
     override fun onUpdateCursorAnchorInfo(cursorAnchorInfo: CursorAnchorInfo) {
         super.onUpdateCursorAnchorInfo(cursorAnchorInfo)
-        SmallWindowDetector.detectFromCursor(this, cursorAnchorInfo, currentInputEditorInfo)?.let {
-            panelController?.onCursorSmallWindowUpdate(it.isSmallWindow, it.editorCenterX)
-        }
+        SmallWindowDetector.detectFromCursor(this, cursorAnchorInfo, currentInputEditorInfo)?.let { panelController?.onCursorSmallWindowUpdate(it.isSmallWindow, it.editorCenterX) }
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        panelController?.onDisplayConfigChanged()
-    }
+    override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig); panelController?.onDisplayConfigChanged() }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         if (session.isNotEmpty()) currentInputConnection?.finishComposingText()
-        clearDecodingState(clearSession = true); super.onFinishInputView(finishingInput)
+        clearDecodingState(clearSession = true); session.clearSuggestions(); super.onFinishInputView(finishingInput)
     }
 
     override fun onKeyOutput(text: String) {
@@ -155,19 +122,21 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         when (action) {
             KeyAction.SHIFT -> { shifted = !shifted; refreshKeyboardUi() }
             KeyAction.BACKSPACE -> handleBackspace()
-            KeyAction.MODE_SYMBOLS -> { page = KeyboardPage.SYMBOLS; refreshKeyboardUi() }
-            KeyAction.MODE_SYMBOLS_MORE -> { page = KeyboardPage.SYMBOLS_MORE; refreshKeyboardUi() }
-            KeyAction.MODE_ALPHA -> { page = KeyboardPage.ALPHA; refreshKeyboardUi() }
-            KeyAction.MODE_NUMPAD -> { page = KeyboardPage.NUMPAD; refreshKeyboardUi() }
+            KeyAction.MODE_SYMBOLS -> switchPage(KeyboardPage.SYMBOLS, true)
+            KeyAction.MODE_SYMBOLS_MORE -> switchPage(KeyboardPage.SYMBOLS_MORE, true)
+            KeyAction.MODE_ALPHA -> switchPage(KeyboardPage.ALPHA, false)
+            KeyAction.MODE_NUMPAD -> switchPage(KeyboardPage.NUMPAD, true)
             KeyAction.LANG_SWITCH -> toggleZhEn()
             KeyAction.SPACE -> {
-                val top = displayedStrip.firstOrNull() ?: currentCandidates.firstOrNull()
+                val top = barController?.displayedStrip?.firstOrNull() ?: currentCandidates.firstOrNull()
                 if (session.isNotEmpty() && top != null) onCandidatePicked(top)
                 else if (session.hasLockedSegments()) commitCompleted(session.finalizeLocked())
-                else currentInputConnection?.commitText(" ", 1)
+                else { session.clearSuggestions(); currentInputConnection?.commitText(" ", 1); updateCandidateUi() }
             }
-            KeyAction.ENTER -> if (session.isNotEmpty()) commitRawComposing()
-                else if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            KeyAction.ENTER -> if (session.isNotEmpty()) commitRawComposing() else {
+                session.clearSuggestions(); updateCandidateUi()
+                if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            }
             KeyAction.CHAR -> Unit
         }
     }
@@ -178,22 +147,28 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
     }
 
     private fun updateDecoding() {
-        clearDecodingState(clearSession = false)
+        clearDecodingState(clearSession = false); session.clearSuggestions()
         if (session.isEmpty()) { currentInputConnection?.setComposingText("", 1); updateCandidateUi(); return }
         val lockedDisp = session.lockedDisplay(langMode == InputLangMode.ZH_HANT, engine.openCc)
         val rem = session.remainingText()
+        val rawBefore = runCatching { currentInputConnection?.getTextBeforeCursor(24, 0)?.toString().orEmpty() }.getOrDefault("")
+        val cleanCtx = if (isSecureInput || langMode == InputLangMode.EN) "" else InputHostHelper.extractCleanPrefixContext(rawBefore, lockedDisp, rem, 8)
+        session.activePrevWord = if (cleanCtx.isEmpty()) "" else engine.resolvePrevWord(cleanCtx)
         currentInputConnection?.setComposingText(lockedDisp + rem, 1)
         if (rem.isEmpty()) { currentCandidates = listOf(CandidateItem(lockedDisp, session.lockedCanonical(), 10f, 0, isUserExact = true)); updateCandidateUi(); return }
-        val fast = engine.decodeFast(rem, langMode, isSecureInput, prefs.getBoolean("fuzzy_pinyin", true), prefs.getBoolean("fuzzy_ln_fh", false), prefs.getBoolean("typo_correct", true))
+        val fast = engine.decodeFast(
+            rem, langMode, isSecureInput,
+            prefs.getBoolean("fuzzy_pinyin", true), prefs.getBoolean("fuzzy_ln_fh", false),
+            prefs.getBoolean("typo_correct", true), session.activePrevWord
+        )
         currentCandidates = fast; updateCandidateUi()
-        if (!isSecureInput && langMode != InputLangMode.EN) launchAsyncRefiners(rem, lockedDisp, fast)
+        if (!isSecureInput && langMode != InputLangMode.EN) launchAsyncRefiners(rem, cleanCtx, fast)
     }
 
-    private fun launchAsyncRefiners(rem: String, lockedDisp: String, fast: List<CandidateItem>) {
+    private fun launchAsyncRefiners(rem: String, cleanCtx: String, fast: List<CandidateItem>) {
         if (prefs.getBoolean("neural_rerank", true) && rem.length >= 4 && fast.size > 1) rescoreJob = serviceScope.launch {
             delay(85L); if (session.remainingText() != rem) return@launch
-            val ctx = (lockedDisp + runCatching { currentInputConnection?.getTextBeforeCursor(8, 0)?.toString().orEmpty() }.getOrDefault("")).takeLast(8)
-            val reranked = engine.rescoreAsync(fast, rem, langMode, ctx, isSecureInput, true, 160L)
+            val reranked = engine.rescoreAsync(fast, rem, langMode, cleanCtx, isSecureInput, true, 160L)
             if (reranked != null && session.remainingText() == rem) { currentCandidates = reranked; updateCandidateUi(immediate = false) }
         }
         if (prefs.getBoolean("cloud_search", true) && InputHostHelper.shouldQueryCloud(rem, fast)) cloudJob = serviceScope.launch {
@@ -204,95 +179,114 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
     }
 
     private fun onCandidatePicked(item: CandidateItem) {
+        val rankIdx = barController?.rankOf(item) ?: 6
+        val isAssoc = item.consumedLen == 0 && session.isEmpty()
+        engine.recordCandidateClick(rankIdx, isAssoc)
+        if (isAssoc) {
+            val curField = "$lastPkg:$lastFieldId"; val prev = session.resolveAssocChainPrevWord(curField)
+            currentInputConnection?.commitText(item.display, 1)
+            engine.recordAssocCommit(prev, item.canonical, isSecureInput)
+            onTextCommittedMeta("", item.canonical, prev, curField)
+            updateCandidateUi(); return
+        }
         rescoreJob?.cancel(); cloudJob?.cancel(); engine.cloudClient.abortInFlight()
         val done = session.selectCandidate(item)
-        if (done != null) commitCompleted(done) else { panelController?.setSingleCharFilter(false); updateDecoding() }
+        val learnPy = if (done != null && !done.isMultiStep && item.isProgressive && item.canonicalPinyin.isNotEmpty()) item.canonicalPinyin else ""
+        if (done != null) commitCompleted(done, learnPy) else { panelController?.setSingleCharFilter(false); updateDecoding() }
     }
 
-    private fun commitCompleted(done: CompletedCommit?) {
+    private fun commitCompleted(done: CompletedCommit?, learnPyOverride: String = "") {
         if (done == null) return
         val disp = if (langMode == InputLangMode.ZH_HANT) engine.openCc.convert(done.fullCanonical) else done.fullCanonical
         currentInputConnection?.commitText(disp, 1)
+        val curField = "$lastPkg:$lastFieldId"
         if (!done.isEmoji) {
-            lastCommitPinyin = done.fullPinyin; lastCommitCanonical = done.fullCanonical; lastCommitAtMs = System.currentTimeMillis()
-            engine.recordCommit(done.fullPinyin, done.fullCanonical, isSecureInput, if (done.fullCanonical.length >= 2 && (done.isMultiStep || done.isCloud)) 3 else 1)
-        } else { lastCommitCanonical = ""; panelController?.recordEmojiUse(done.fullCanonical) }
-        currentCandidates = emptyList(); displayedStrip = emptyList()
+            val learnPy = learnPyOverride.ifEmpty { done.fullPinyin }
+            val prevWord = session.resolveCommitPrevWord(curField)
+            engine.recordCommit(learnPy, done.fullCanonical, isSecureInput, if (done.fullCanonical.length >= 2 && (done.isMultiStep || done.isCloud)) 3 else 1, prevWord)
+            onTextCommittedMeta(learnPy, done.fullCanonical, prevWord, curField)
+        } else {
+            session.clearLastCommitMeta(); session.clearSuggestions(); panelController?.recordEmojiUse(done.fullCanonical)
+        }
+        currentCandidates = emptyList(); barController?.clearDisplay()
         panelController?.apply { setSingleCharFilter(false); if (activePanel == ActivePanel.EXPANDED) showPanel(ActivePanel.KEYBOARD) }
         updateCandidateUi()
     }
 
+    private fun onTextCommittedMeta(pinyin: String, canonical: String, prevWord: String, curField: String) {
+        session.recordLastCommit(pinyin, canonical, prevWord, curField)
+        session.nextSuggestions = engine.predictNextWords(canonical, langMode, isSecureInput)
+        session.lastAssocPrevWord = if (session.nextSuggestions.isNotEmpty()) canonical else ""
+    }
+
     private fun commitCurrentOrDirect(text: String) {
         if (session.isNotEmpty()) {
-            val first = displayedStrip.firstOrNull() ?: currentCandidates.firstOrNull()
+            val first = barController?.displayedStrip?.firstOrNull() ?: currentCandidates.firstOrNull()
             if (first != null && langMode != InputLangMode.EN) onCandidatePicked(first) else commitRawComposing()
         }
-        currentInputConnection?.commitText(text, 1)
+        session.clearSuggestions(); currentInputConnection?.commitText(text, 1); updateCandidateUi()
     }
 
     private fun commitRawComposing() {
         val txt = session.lockedCanonical() + session.remainingText()
         if (txt.isNotEmpty()) currentInputConnection?.commitText(txt, 1)
-        session.clear(); currentCandidates = emptyList(); displayedStrip = emptyList(); updateCandidateUi()
+        session.clear(); currentCandidates = emptyList(); barController?.clearDisplay(); session.clearSuggestions(); updateCandidateUi()
     }
 
     private fun handleBackspace() {
         if (session.backspace()) { updateDecoding(); return }
-        if (lastCommitCanonical.isNotEmpty() && System.currentTimeMillis() - lastCommitAtMs <= 2000L) {
-            engine.penalizeBackspace(lastCommitPinyin, lastCommitCanonical, isSecureInput); lastCommitCanonical = ""
+        val hadAssoc = session.nextSuggestions.isNotEmpty(); session.clearSuggestions()
+        if (session.canPenalizeLastCommit()) {
+            engine.penalizeBackspace(session.lastCommitPinyin, session.lastCommitCanonical, isSecureInput, session.lastCommitPrevWord)
+            session.clearLastCommitMeta()
         }
+        if (hadAssoc) updateCandidateUi()
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+    }
+
+    private fun switchPage(target: KeyboardPage, clearAssoc: Boolean) {
+        if (clearAssoc) session.clearSuggestions()
+        page = target; refreshKeyboardUi()
+        if (clearAssoc) updateCandidateUi()
+    }
+
+    private fun refreshAssocForLangChange() {
+        if (session.isEmpty() && session.lastAssocPrevWord.isNotEmpty()) {
+            session.nextSuggestions = engine.predictNextWords(session.lastAssocPrevWord, langMode, isSecureInput)
+            updateCandidateUi()
+        }
     }
 
     private fun toggleTraditional() {
         langMode = InputHostHelper.nextTraditionalMode(langMode, lastZhMode); lastZhMode = langMode; refreshKeyboardUi()
         if (langMode == InputLangMode.ZH_HANT && !engine.openCc.isLoaded) {
-            serviceScope.launch { engine.ensureOpenCcLoaded(); if (session.isNotEmpty() && langMode == InputLangMode.ZH_HANT) updateDecoding() }
-        } else if (session.isNotEmpty()) updateDecoding()
+            serviceScope.launch {
+                engine.ensureOpenCcLoaded()
+                if (langMode == InputLangMode.ZH_HANT) if (session.isNotEmpty()) updateDecoding() else refreshAssocForLangChange()
+            }
+        } else if (session.isNotEmpty()) updateDecoding() else refreshAssocForLangChange()
     }
 
     private fun toggleZhEn() {
-        if (session.isNotEmpty()) commitRawComposing()
+        if (session.isNotEmpty()) commitRawComposing() else session.clearSuggestions()
         langMode = if (langMode == InputLangMode.EN) lastZhMode else InputLangMode.EN
-        page = KeyboardPage.ALPHA; shifted = false; refreshKeyboardUi()
+        shifted = false; switchPage(KeyboardPage.ALPHA, clearAssoc = true)
     }
 
-    private fun updateCandidateUi(immediate: Boolean = true) {
-        val hasComp = session.isNotEmpty(); val rem = session.remainingText()
-        tvComposing?.text = session.composingLine(isSecureInput, langMode == InputLangMode.ZH_HANT, engine.openCc)
-        tvComposing?.visibility = if (hasComp) View.VISIBLE else View.INVISIBLE
-        toolbarRow?.visibility = if (hasComp) View.GONE else View.VISIBLE
-        candidateContainer?.visibility = if (hasComp) View.VISIBLE else View.GONE
-        val emojis = engine.emojiSuggester.suggest(rem, currentCandidates, isSecureInput, langMode)
-        displayedStrip = CandidateBarShaper.shapeStrip(currentCandidates, rem, emojis)
-        stripAdapter.submitList(displayedStrip, immediate); refreshExpandedList(immediate, emojis)
-        if (!hasComp && panelController?.activePanel == ActivePanel.EXPANDED) panelController?.showPanel(ActivePanel.KEYBOARD)
-    }
-
-    private fun refreshExpandedList(immediate: Boolean = true, precomputedEmojis: List<CandidateItem>? = null) {
-        val rem = session.remainingText()
-        val emojis = precomputedEmojis ?: engine.emojiSuggester.suggest(rem, currentCandidates, isSecureInput, langMode)
-        expandedAdapter.submitList(CandidateBarShaper.shapeGrid(currentCandidates, rem, emojis, panelController?.singleCharOnly == true), immediate)
-    }
+    private fun updateCandidateUi(immediate: Boolean = true) = barController?.render(session, currentCandidates, langMode, isSecureInput, panelController, immediate) ?: Unit
 
     private fun clearDecodingState(clearSession: Boolean) {
         rescoreJob?.cancel(); cloudJob?.cancel(); engine.cloudClient.abortInFlight()
         if (clearSession) session.clear()
-        currentCandidates = emptyList(); displayedStrip = emptyList()
+        currentCandidates = emptyList(); barController?.clearDisplay()
     }
 
     private fun refreshKeyboardUi() {
-        val isZh = langMode != InputLangMode.EN
-        btnTradToggle?.text = if (langMode == InputLangMode.ZH_HANT) "繁" else "简"
-        btnLangMode?.text = if (isZh) "中/En" else "En/中"
-        keyboardView?.setLayout(KeyboardLayouts.buildPageRows(page, shifted, InputHostHelper.spaceLabelFor(langMode), enterIcon, isZh))
+        barController?.updateToolbarLabels(langMode, isSecureInput)
+        keyboardView?.setLayout(KeyboardLayouts.buildPageRows(page, shifted, InputHostHelper.spaceLabelFor(langMode), enterIcon, langMode != InputLangMode.EN))
     }
 
     private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-
-    private fun updateModelBadge() { tvModelBadge?.text = InputHostHelper.resolveBadge(isSecureInput, engine.isInitialized, engine.getMetrics()) }
-
     private fun applyUserPrefs() { keyboardView?.hapticEnabled = prefs.getBoolean("haptic_enabled", true); keyboardView?.popupEnabled = prefs.getBoolean("popup_enabled", true) }
-
     override fun onDestroy() { engine.cloudClient.abortInFlight(); runCatching { clipManager?.removePrimaryClipChangedListener(clipListener) }; serviceScope.cancel(); super.onDestroy() }
 }

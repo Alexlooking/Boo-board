@@ -245,6 +245,7 @@ class SettingsActivity : AppCompatActivity() {
         appendLine("神经重排:   avg=${"%.1f".format(m.nnAvgMs)} ms | P95=${"%.1f".format(m.nnP95Ms)} ms | 超时=${m.nnTimeoutCount} | 跳过=${m.nnSkipCount}")
         val cloudErr = if (m.lastCloudError.isNotEmpty()) " (${m.lastCloudError})" else ""
         appendLine("云端搜词:   命中=${m.cloudHits} | 失败=${m.cloudFails} | 源=${m.lastCloudProvider}$cloudErr")
+        appendLine("选词命中:   ${InputHostHelper.formatSelectionStats(m)}")
         appendLine("触控峰值:   ${"%.2f".format(m.maxTouchMs)} ms | 内存=${"%.1f".format(m.rssMb)} MB")
         appendLine("最近错误:   ${m.lastError}")
         append("最近崩溃:   ${if (crash.isEmpty()) "无" else crash.lineSequence().take(4).joinToString(" | ")}")

@@ -115,7 +115,7 @@ jobs:
           for req in tinyime_fast12m_int8.onnx vocab_8192.json lexicon_zh_clean.tsv.gzbin ext_lexicon.db.gzbin bigram_zh.tsv.gzbin lexicon_en.tsv.gzbin opencc_s2tw.tsv.gzbin; do
             unzip -l "$APK_RAW" | grep -q "assets/tinyime/$req" || { echo "::error::APK missing assets/tinyime/$req"; exit 1; }
           done
-          for req in assets/emoji/unicode_emoji.tsv assets/emoji/emoji_keywords_zh.tsv assets/emoji/unicode_symbols.tsv assets/dict/polyphone_chars.tsv assets/dict/proper_nouns_polyphones.tsv; do
+          for req in assets/emoji/unicode_emoji.tsv assets/emoji/emoji_keywords_zh.tsv assets/emoji/unicode_symbols.tsv assets/dict/polyphone_chars.tsv assets/dict/proper_nouns_polyphones.tsv assets/dict/colloquial_bigrams.tsv; do
             unzip -l "$APK_RAW" | grep -q "$req" || { echo "::error::APK missing $req"; exit 1; }
           done
           SHORT_SHA=$(git rev-parse --short=7 HEAD)
@@ -123,8 +123,8 @@ jobs:
             OUT_NAME="Boo-board-${{ github.ref_name }}.apk"
             ARTIFACT_NAME="Boo-board-${{ github.ref_name }}-${{ github.run_number }}"
           else
-            OUT_NAME="Boo-board-v2.3.0-${SHORT_SHA}.apk"
-            ARTIFACT_NAME="Boo-board-v2.3.0-${{ github.run_number }}"
+            OUT_NAME="Boo-board-v2.4.0-${SHORT_SHA}.apk"
+            ARTIFACT_NAME="Boo-board-v2.4.0-${{ github.run_number }}"
           fi
           cp "$APK_RAW" "android/app/build/outputs/apk/debug/${OUT_NAME}"
           echo "APK_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
