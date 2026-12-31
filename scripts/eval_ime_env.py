@@ -27,10 +27,12 @@ class LexiconEnv:
         self.prefix_index: dict[str, list[tuple[str, str, float, int]]] = defaultdict(list)
         self.bigrams: dict[tuple[str, str], float] = {}
         self.next_words: dict[str, list[str]] = defaultdict(list)
+        self.known_multi: set[str] = set()
 
         l1_path = REPO / "local_assets_build/out/lexicon_zh_clean.tsv.gz"
         v2_zip = REPO / "local_assets_build/downloads/tinyime_assets_v2.zip"
         ext_path = REPO / "local_assets_build/out/ext_lexicon.db"
+        calib_path = REPO / "android/app/src/main/assets/dict/single_char_calib.tsv"
         pn_path = REPO / "android/app/src/main/assets/dict/proper_nouns_polyphones.tsv"
         col_bg_path = REPO / "android/app/src/main/assets/dict/colloquial_bigrams.tsv"
 
@@ -50,6 +52,8 @@ class LexiconEnv:
                     if len(self.zh_lex[py]) < 24:
                         self.zh_lex[py].append((w, sc))
                         multi += 1
+                    if sc >= -7.2:
+                        self.known_multi.add(w)
                     if multi <= 80_000:
                         self._add_fuzzy(py, w, sc)
                     if multi <= abbr_cap and 2 <= len(w) <= 6:
@@ -59,6 +63,15 @@ class LexiconEnv:
                     if v24_overrides and multi <= 75_000 and len(py) >= 3:
                         syls = split_syllables(py)
                         self._add_prefix(py, w, sc, max(len(syls), len(w)))
+
+        if v24_overrides and calib_path.exists():
+            for ln in calib_path.read_text(encoding="utf-8").splitlines():
+                if not ln.strip(): continue
+                py, ch, sc_s = ln.split("\t")
+                sc = float(sc_s)
+                self._upsert_single(py, ch, sc)
+                self._upsert_zh(py, ch, sc, cap=28)
+                self._add_fuzzy(py, ch, sc, resort=True)
 
         if v24_overrides:
             for py, w, sc in parse_proper_nouns_tsv(pn_path):
@@ -107,16 +120,28 @@ class LexiconEnv:
         tmp_onnx.unlink(missing_ok=True)
         self.known_heads = {a for a, _ in self.bigrams}
 
-    def _upsert_zh(self, py: str, w: str, sc: float) -> None:
+    def _upsert_zh(self, py: str, w: str, sc: float, cap: int = 32) -> None:
         lst = self.zh_lex[py]
         idx = next((i for i, x in enumerate(lst) if x[0] == w), -1)
         if idx >= 0:
             if sc > lst[idx][1]:
                 lst[idx] = (w, sc)
-        elif len(lst) < 32:
+        elif len(lst) < cap:
             lst.append((w, sc))
         elif sc > lst[-1][1]:
             lst[-1] = (w, sc)
+        lst.sort(key=lambda x: -x[1])
+
+    def _upsert_single(self, py: str, ch: str, sc: float) -> None:
+        lst = self.single_chars[py]
+        idx = next((i for i, x in enumerate(lst) if x[0] == ch), -1)
+        if idx >= 0:
+            if sc > lst[idx][1]:
+                lst[idx] = (ch, sc)
+        elif len(lst) < 420:
+            lst.append((ch, sc))
+        elif sc > lst[-1][1]:
+            lst[-1] = (ch, sc)
         lst.sort(key=lambda x: -x[1])
 
     def _add_fuzzy(self, py: str, w: str, sc: float, resort: bool = False) -> None:

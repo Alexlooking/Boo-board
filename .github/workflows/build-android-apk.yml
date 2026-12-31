@@ -115,7 +115,7 @@ jobs:
           for req in tinyime_fast12m_int8.onnx vocab_8192.json lexicon_zh_clean.tsv.gzbin ext_lexicon.db.gzbin bigram_zh.tsv.gzbin lexicon_en.tsv.gzbin opencc_s2tw.tsv.gzbin; do
             unzip -l "$APK_RAW" | grep -q "assets/tinyime/$req" || { echo "::error::APK missing assets/tinyime/$req"; exit 1; }
           done
-          for req in assets/emoji/unicode_emoji.tsv assets/emoji/emoji_keywords_zh.tsv assets/emoji/unicode_symbols.tsv assets/dict/polyphone_chars.tsv assets/dict/proper_nouns_polyphones.tsv assets/dict/colloquial_bigrams.tsv; do
+          for req in assets/emoji/unicode_emoji.tsv assets/emoji/emoji_keywords_zh.tsv assets/emoji/unicode_symbols.tsv assets/dict/polyphone_chars.tsv assets/dict/proper_nouns_polyphones.tsv assets/dict/colloquial_bigrams.tsv assets/dict/single_char_calib.tsv; do
             unzip -l "$APK_RAW" | grep -q "$req" || { echo "::error::APK missing $req"; exit 1; }
           done
           SHORT_SHA=$(git rev-parse --short=7 HEAD)
@@ -123,8 +123,8 @@ jobs:
             OUT_NAME="Boo-board-${{ github.ref_name }}.apk"
             ARTIFACT_NAME="Boo-board-${{ github.ref_name }}-${{ github.run_number }}"
           else
-            OUT_NAME="Boo-board-v2.4.0-${SHORT_SHA}.apk"
-            ARTIFACT_NAME="Boo-board-v2.4.0-${{ github.run_number }}"
+            OUT_NAME="Boo-board-v2.5.0-beta.1-${SHORT_SHA}.apk"
+            ARTIFACT_NAME="Boo-board-v2.5.0-beta.1-${{ github.run_number }}"
           fi
           cp "$APK_RAW" "android/app/build/outputs/apk/debug/${OUT_NAME}"
           echo "APK_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
@@ -148,28 +148,41 @@ jobs:
           APK_SIZE_MB=$(awk -v b="$(stat -c%s "$APK_PATH")" 'BEGIN { printf "%.2f", b/1048576 }')
           awk -v tag="$TAG_NAME" '
             BEGIN { cap = 0 }
-            $0 ~ "^## \\[" tag "\\]" { cap = 1; next }
+            index($0, "## [" tag "]") == 1 { cap = 1; next }
             cap && /^## \[/ { exit }
             cap { print }
           ' CHANGELOG.md | sed '/./,$!d' > /tmp/changelog_section.md
           if [ ! -s /tmp/changelog_section.md ]; then
             printf '%s\n' "- **端侧 12.6M INT8 + 双层百万词库（L1 15万 + L2 188万词 / 123万模糊音 SQLite）**" > /tmp/changelog_section.md
           fi
+          if [[ "$TAG_NAME" == *-* ]]; then
+            REL_TITLE="Boo-board ${TAG_NAME} (内测预览版)"
+            REL_HEADING="## 🧪 Boo-board ${TAG_NAME} 内测预览版 (Pre-release)"
+            REL_FLAGS=(--prerelease --latest=false)
+          else
+            REL_TITLE="Boo-board ${TAG_NAME}"
+            REL_HEADING="## Boo-board ${TAG_NAME} 正式发布"
+            REL_FLAGS=(--prerelease=false --latest)
+          fi
           {
-            echo "## Boo-board ${TAG_NAME} 正式发布"
+            echo "$REL_HEADING"
             echo ""
+            if [[ "$TAG_NAME" == *-* ]]; then
+              echo "> ⚠️ 本版本为内测预览版（Pre-release），不会顶替正式版 Latest 标记；使用相同固定签名，可直接覆盖安装并自动将本地个人词库平滑迁移至 v3 分级架构。"
+              echo ""
+            fi
             cat /tmp/changelog_section.md
             echo ""
             echo "### 安装与升级指引"
             echo "- 系统要求：**Android 8.0+ (\`API 26+\`)**，支持 \`arm64-v8a\` 与 \`armeabi-v7a\`"
-            echo "- 如手机已安装使用相同固定签名的 \`0.5.3\`–\`2.0.0\` 或开发预览版本，下载本版本 APK 后可**直接覆盖升级**，已有本地个人词库与私有微调模型完整保留"
+            echo "- 如手机已安装使用相同固定签名的 \`0.5.3\`–\`2.4.0\` 或内测版本，下载本版本 APK 后可**直接覆盖升级**，已有本地个人词库与私有微调模型完整保留"
             echo "- 首次升级启用时会在后台静默解压一次 \`ext_lexicon_v3.db\`（约 1–2 秒，期间不影响正常输入）"
             echo ""
             echo "### 文件校验"
             echo "- 文件名：\`${{ env.APK_NAME }}\`"
             echo "- 文件大小：\`${APK_SIZE_MB} MB\`"
             echo "- SHA-256：\`${APK_SHA256}\`"
-            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || echo "v2.0.0")
+            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || echo "v2.4.0")
             if [ "$TAG_NAME" != "$PREV_TAG" ]; then
               echo ""
               echo "**完整提交对比**：https://github.com/Alexlooking/Boo-board/compare/${PREV_TAG}...${TAG_NAME}"
@@ -177,7 +190,7 @@ jobs:
           } > /tmp/release_notes.md
           if gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" "$APK_PATH" --repo "${{ github.repository }}" --clobber
-            gh release edit "$TAG_NAME" --repo "${{ github.repository }}" --title "Boo-board ${TAG_NAME}" --notes-file /tmp/release_notes.md --latest
+            gh release edit "$TAG_NAME" --repo "${{ github.repository }}" --title "$REL_TITLE" --notes-file /tmp/release_notes.md "${REL_FLAGS[@]}"
           else
-            gh release create "$TAG_NAME" "$APK_PATH" --repo "${{ github.repository }}" --title "Boo-board ${TAG_NAME}" --notes-file /tmp/release_notes.md --latest
+            gh release create "$TAG_NAME" "$APK_PATH" --repo "${{ github.repository }}" --title "$REL_TITLE" --notes-file /tmp/release_notes.md "${REL_FLAGS[@]}"
           fi

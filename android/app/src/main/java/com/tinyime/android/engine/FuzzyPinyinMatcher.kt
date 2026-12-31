@@ -104,24 +104,54 @@ object FuzzyPinyinMatcher {
     }
 
     fun normalizeFuzzyKey(py: String): String {
-        if (!py.contains('h') && !py.contains('g')) return py
-        fuzzyKeyCache.get(py)?.let { return it }
-        val syls = splitBest(py)
-        val res = if (syls.isNotEmpty()) {
-            buildString(py.length) { for (s in syls) append(normalizeSyllable(s)) }
+        val low = py.lowercase()
+        if (!low.contains('h') && !low.contains('g') && !low.contains('\'')) return low
+        fuzzyKeyCache.get(low)?.let { return it }
+        val res = if (low.contains('\'')) {
+            low.split('\'').filter { it.isNotEmpty() }.joinToString("") { normalizeFuzzyKey(it) }
         } else {
-            py.replace("zh", "z").replace("ch", "c").replace("sh", "s")
-                .replace(FUZZY_FALLBACK_ENDINGS) { it.value.dropLast(1) }
+            val syls = splitBest(low)
+            if (syls.isNotEmpty()) {
+                buildString(low.length) { for (s in syls) append(normalizeSyllable(s)) }
+            } else {
+                low.replace("zh", "z").replace("ch", "c").replace("sh", "s")
+                    .replace(FUZZY_FALLBACK_ENDINGS) { it.value.dropLast(1) }
+            }
         }
-        if (py.length <= 32) fuzzyKeyCache.put(py, res)
+        if (low.length <= 32) fuzzyKeyCache.put(low, res)
         return res
     }
 
     fun splitBest(py: String): List<String> {
-        splitCache.get(py)?.let { return it }
-        val res = splitSyllables(py, -1, VALID_SYLLABLES).ifEmpty { splitSyllables(py, -1, FUZZY_EXTRA_SYLLABLES) }
-        if (py.length <= 32) splitCache.put(py, res)
+        val low = py.lowercase()
+        if (low.contains('\'')) {
+            val out = ArrayList<String>(6)
+            for (seg in low.split('\'')) {
+                if (seg.isEmpty()) continue
+                val parts = splitBest(seg)
+                if (parts.isEmpty()) return emptyList()
+                out.addAll(parts)
+            }
+            return out
+        }
+        splitCache.get(low)?.let { return it }
+        val res = splitSyllables(low, -1, VALID_SYLLABLES).ifEmpty { splitSyllables(low, -1, FUZZY_EXTRA_SYLLABLES) }
+        if (low.length <= 32) splitCache.put(low, res)
         return res
+    }
+
+    fun minSyllableCount(sub: String): Int =
+        if (VALID_SYLLABLES.contains(sub)) 1 else splitBest(sub).size
+
+    fun effectiveSyllableLen(word: String, subPy: String): Int =
+        if (word.length >= 2 && word.endsWith("儿") && !subPy.endsWith("er")) word.length - 1 else word.length
+
+    fun zeroInitialSplitPenalty(word: String, subPy: String, isL2: Boolean = false): Float {
+        val effLen = effectiveSyllableLen(word, subPy)
+        if (effLen <= 1) return 0f
+        val minSyl = minSyllableCount(subPy)
+        if (minSyl <= 0 || effLen <= minSyl) return 0f
+        return if (minSyl == 1) (if (isL2) -4.20f else -3.60f) else -1.80f * (effLen - minSyl)
     }
 
     fun expandWordLnFhVariants(py: String, maxVariants: Int = 6): List<String> {
@@ -176,8 +206,12 @@ object FuzzyPinyinMatcher {
     }
 
     fun formatPinyinWithSpaces(raw: String): String {
-        val s = raw.lowercase().filter { it in 'a'..'z' }
-        if (s.isEmpty()) return raw
+        val cleaned = raw.lowercase().filter { it in 'a'..'z' || it == '\'' }
+        if (cleaned.isEmpty()) return raw
+        if (cleaned.contains('\'')) {
+            return cleaned.split('\'').filter { it.isNotEmpty() }.joinToString(" ") { formatPinyinWithSpaces(it) }
+        }
+        val s = cleaned
         val exact = splitSyllables(s, -1, VALID_SYLLABLES)
             .ifEmpty { splitSyllables(s, -1, FUZZY_EXTRA_SYLLABLES) }
         if (exact.isNotEmpty()) return exact.joinToString(" ")

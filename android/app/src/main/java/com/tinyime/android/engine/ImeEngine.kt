@@ -11,7 +11,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.system.measureTimeMillis
 
 enum class InputLangMode { ZH_HANS, ZH_HANT, EN }
@@ -39,8 +38,7 @@ data class EngineMetrics(
     val nnAvgMs: Double, val nnP95Ms: Double, val nnTimeoutCount: Int, val nnSkipCount: Int,
     val cloudHits: Int, val cloudFails: Int, val lastCloudProvider: String, val lastCloudError: String,
     val maxTouchMs: Double, val rssMb: Double, val lastError: String,
-    val clickTop1Count: Int, val clickRow1Count: Int, val clickRow2PlusCount: Int,
-    val clickAssocCount: Int, val undoBackspaceCount: Int, val nnFlipCount: Int
+    val selectionSummary: String
 )
 
 /**
@@ -62,17 +60,12 @@ class ImeEngine(context: Context) {
     val openCc = OpenCcConverter()
     val cloudClient = CloudPinyinClient()
     val emojiSuggester = EmojiSuggester()
+    val telemetry = SelectionTelemetry(appContext)
 
     private val fastLatencyWindow = ArrayList<Double>(64)
     private val nnLatencyWindow = ArrayList<Double>(64)
-    private val nnTimeoutCount = AtomicInteger(0)
-    private val nnSkipCount = AtomicInteger(0)
-    private val nnFlipCount = AtomicInteger(0)
-    private val clickTop1Count = AtomicInteger(0)
-    private val clickRow1Count = AtomicInteger(0)
-    private val clickRow2PlusCount = AtomicInteger(0)
-    private val clickAssocCount = AtomicInteger(0)
-    private val undoBackspaceCount = AtomicInteger(0)
+    private val nnTimeoutCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val nnSkipCount = java.util.concurrent.atomic.AtomicInteger(0)
 
     @Volatile var isInitialized: Boolean = false; private set
     @Volatile var initElapsedMs: Long = 0L; private set
@@ -136,12 +129,14 @@ class ImeEngine(context: Context) {
         fastCands: List<CandidateItem>, rawPinyin: String, mode: InputLangMode, prefixContext: String,
         isSecure: Boolean, enableNeural: Boolean, timeoutMs: Long = 160L
     ): List<CandidateItem>? {
-        if (!enableNeural || isSecure || mode == InputLangMode.EN || !scorer.isReady || rawPinyin.length < 4) return null
-        val sylCount = FuzzyPinyinMatcher.splitBest(rawPinyin).size
-        if (sylCount in 1..2 && rawPinyin.length <= 6 && prefixContext.isEmpty()) return null
+        val cleanPy = rawPinyin.lowercase().filter { it in 'a'..'z' }
+        if (!enableNeural || isSecure || mode == InputLangMode.EN || !scorer.isReady || cleanPy.length < 4) return null
+        if (FuzzyPinyinMatcher.VALID_SYLLABLES.contains(cleanPy)) return null
+        val sylCount = FuzzyPinyinMatcher.splitBest(cleanPy).size
+        if (sylCount <= 1 || (sylCount == 2 && cleanPy.length <= 7 && prefixContext.isEmpty())) return null
 
         val pinned = fastCands.filter { it.isUserExact || it.isCloud }
-        val row1Prog = fastCands.take(4).filter { it.isProgressive && !it.isUserExact && !it.isCloud }
+        val row1Prog = fastCands.take(3).filter { it.isProgressive && !it.isUserExact && !it.isCloud }
         val fullPool = fastCands.filter { !it.isUserExact && !it.isCloud && !it.isProgressive && it.consumedLen == rawPinyin.length }
         val restPool = fastCands.filter { !it.isUserExact && !it.isCloud && !row1Prog.contains(it) && !(it.consumedLen == rawPinyin.length && !it.isProgressive) }
         if (fullPool.size <= 1) return null
@@ -156,17 +151,24 @@ class ImeEngine(context: Context) {
                 val nnScores = scorer.tryScoreCandidates(topSlice.map { it.canonical }, prefixContext)
                 if (nnScores == null) { skippedBusy = true; return@withContext emptyList() }
                 recordWindow(nnLatencyWindow, (System.nanoTime() - t0) / 1_000_000.0)
-                topSlice.indices.map { i ->
+                val scored = topSlice.indices.map { i ->
                     val item = topSlice[i]
                     val wholeBon = if (item.segCount == 1 && !item.isFuzzy && item.canonical.length >= 3 && item.statScore >= -6.8f) 5.5 else 0.0
                     val fzGuard = if (item.isFuzzy && hasCleanExact) -3.50 else if (item.isFuzzy) -1.50 else 0.0
                     (wSt * item.statScore + wNn * (0.52 * nnScores[i]) + wholeBon + fzGuard) to item
-                }.sortedByDescending { it.first }.map { it.second }
+                }
+                val origFirstScore = scored[0].first
+                val sortedPairs = scored.sortedByDescending { it.first }
+                if (sortedPairs[0].second.canonical != topSlice[0].canonical && sortedPairs[0].first - origFirstScore < 0.35) {
+                    listOf(topSlice[0]) + sortedPairs.map { it.second }.filter { it.canonical != topSlice[0].canonical }
+                } else {
+                    sortedPairs.map { it.second }
+                }
             }
         }
         if (rerankedTop == null) { nnTimeoutCount.incrementAndGet(); return null }
         if (skippedBusy || rerankedTop.isEmpty()) { nnSkipCount.incrementAndGet(); return null }
-        if (rerankedTop.first().canonical != topSlice.first().canonical) nnFlipCount.incrementAndGet()
+        if (rerankedTop.first().canonical != topSlice.first().canonical) telemetry.recordNnFlip()
 
         val progWasFirst = fastCands.firstOrNull { !it.isUserExact && !it.isCloud }?.isProgressive == true
         val seen = HashSet<String>(fastCands.size * 2); val merged = ArrayList<CandidateItem>(fastCands.size)
@@ -197,18 +199,10 @@ class ImeEngine(context: Context) {
         }
     }
 
-    fun recordCandidateClick(rankIndex: Int, isAssoc: Boolean) {
-        when {
-            isAssoc -> clickAssocCount.incrementAndGet()
-            rankIndex == 0 -> clickTop1Count.incrementAndGet()
-            rankIndex in 1..4 -> clickRow1Count.incrementAndGet()
-            else -> clickRow2PlusCount.incrementAndGet()
-        }
-    }
-
     fun recordCommit(pinyin: String, canonicalWord: String, isSecure: Boolean, boostWeight: Int = 1, prevWord: String = "") {
         if (!isSecure) {
-            userDb.recordCommit(pinyin, canonicalWord, boostWeight)
+            val normPy = pinyin.lowercase().filter { it in 'a'..'z' }
+            if (normPy.isNotEmpty()) userDb.recordCommit(normPy, canonicalWord, boostWeight)
             if (prevWord.isNotEmpty()) userDb.recordBigram(prevWord, canonicalWord)
             decoder.invalidateCache()
         }
@@ -220,8 +214,9 @@ class ImeEngine(context: Context) {
 
     fun penalizeBackspace(pinyin: String, canonicalWord: String, isSecure: Boolean, prevWord: String = "") {
         if (!isSecure) {
-            undoBackspaceCount.incrementAndGet()
-            if (pinyin.isNotEmpty()) userDb.penalizeBackspace(pinyin, canonicalWord)
+            telemetry.recordUndoBackspace()
+            val normPy = pinyin.lowercase().filter { it in 'a'..'z' }
+            if (normPy.isNotEmpty()) userDb.penalizeBackspace(normPy, canonicalWord)
             if (prevWord.isNotEmpty()) userDb.penalizeBigram(prevWord, canonicalWord)
             decoder.invalidateCache()
         }
@@ -248,8 +243,7 @@ class ImeEngine(context: Context) {
             initElapsedMs, fastAvg, fastP95, nnAvg, nnP95, nnTimeoutCount.get(), nnSkipCount.get(),
             cloudClient.hitCount, cloudClient.failCount, cloudClient.lastProvider, cloudClient.lastError,
             maxTouchMs, readRssMb(), errors.joinToString("\n").ifEmpty { "无" },
-            clickTop1Count.get(), clickRow1Count.get(), clickRow2PlusCount.get(),
-            clickAssocCount.get(), undoBackspaceCount.get(), nnFlipCount.get()
+            telemetry.formatSummary()
         )
     }
 

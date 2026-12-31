@@ -17,6 +17,7 @@ internal class LexiconData(
     val nextWordsMap: Map<String, List<String>>,
     val enBuckets: Map<String, List<Pair<String, Float>>>,
     val enExact: Map<String, Float>,
+    val knownMultiWords: Set<String>,
     val zhEntryCount: Int,
     val bigramCount: Int,
     val enEntryCount: Int
@@ -42,8 +43,9 @@ internal object LexiconLoader {
         val nextWordsMap = HashMap<String, List<String>>(24576)
         val enBuckets = HashMap<String, MutableList<Pair<String, Float>>>(1024)
         val enExact = HashMap<String, Float>(32768)
+        val knownMulti = HashSet<String>(40960)
         val errs = ArrayList<String>(3)
-        var zhEntries = 0; var bgEntries = 0; var enEntries = 0; var polyAdded = 0; var properAdded = 0
+        var zhEntries = 0; var bgEntries = 0; var enEntries = 0; var calibChars = 0; var polyAdded = 0; var properAdded = 0
 
         val elapsedMs = measureTimeMillis {
             val hasExtDb = AssetStreamHelper.listTinyImeAssets(context).any { it.startsWith("ext_lexicon.db") }
@@ -64,6 +66,7 @@ internal object LexiconLoader {
                     } else if (multiWords < multiCap) {
                         val zList = zhLex.getOrPut(py) { ArrayList(6) }
                         if (zList.size < 24) { zList.add(w to sc); zhEntries++; multiWords++ }
+                        if (sc >= -7.2f) knownMulti.add(w)
                         if (multiWords <= 80_000) LexiconIndexHelper.indexFuzzy(fuzzyZh, py, w, sc)
                         if (multiWords <= 85_000 && w.length in 2..6) LexiconIndexHelper.indexAbbr(abbrLex, py, w, sc)
                         if (multiWords <= 75_000 && py.length >= 3) LexiconIndexHelper.indexPrefix(prefixes, py, w, sc)
@@ -71,6 +74,7 @@ internal object LexiconLoader {
                 }
                 true
             }
+            calibChars = LexiconIndexHelper.loadSingleCharCalib(context, zhLex, singleChars, fuzzyZh)
             LexiconIndexHelper.applySinglePatches(zhLex, singleChars, fuzzyZh)
             polyAdded = LexiconIndexHelper.loadPolyphoneChars(context, zhLex, singleChars, fuzzyZh)
             properAdded = LexiconIndexHelper.loadProperNounsAndPhrases(context, zhLex, fuzzyZh, abbrLex, prefixes)
@@ -111,10 +115,10 @@ internal object LexiconLoader {
                 true
             }
         }
-        TinyLog.i("Decoder", "Assets ${elapsedMs}ms | zh=$zhEntries, poly=$polyAdded, proper=$properAdded, prefix=${prefixes.size}, bg=$bgEntries")
+        TinyLog.i("Decoder", "Assets ${elapsedMs}ms | zh=$zhEntries, calib=$calibChars, poly=$polyAdded, proper=$properAdded, prefix=${prefixes.size}, bg=$bgEntries")
         return if (zhEntries > 0) {
             LexiconLoadResult(
-                LexiconData(zhLex, singleChars, fuzzyZh, abbrLex, prefixes, bigramMap, bigramHeads, nextWordsMap, enBuckets, enExact, zhEntries, bgEntries, enEntries),
+                LexiconData(zhLex, singleChars, fuzzyZh, abbrLex, prefixes, bigramMap, bigramHeads, nextWordsMap, enBuckets, enExact, knownMulti, zhEntries, bgEntries, enEntries),
                 loaded = true, error = errs.joinToString(" | ")
             )
         } else {
@@ -159,6 +163,6 @@ internal object LexiconLoader {
         val enB = HashMap<String, MutableList<Pair<String, Float>>>(8); val enE = HashMap<String, Float>(8)
         listOf("hello" to 5.5f, "wechat" to 5.0f, "ok" to 5.8f, "thanks" to 5.1f, "tomorrow" to 4.9f)
             .forEach { (w, sc) -> enE[w] = sc; enB.getOrPut(w.substring(0, 2)) { ArrayList(2) }.add(w to sc) }
-        return LexiconData(zh, single, fuzzy, abbr, prefixes, emptyMap(), emptySet(), emptyMap(), enB, enE, zh.size, 0, enE.size)
+        return LexiconData(zh, single, fuzzy, abbr, prefixes, emptyMap(), emptySet(), emptyMap(), enB, enE, emptySet(), zh.size, 0, enE.size)
     }
 }

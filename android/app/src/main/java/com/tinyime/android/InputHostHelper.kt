@@ -57,10 +57,11 @@ object InputHostHelper {
     }
 
     fun shouldQueryCloud(rem: String, fast: List<CandidateItem>): Boolean {
-        if (rem.length < 3) return false
-        if (FuzzyPinyinMatcher.VALID_SYLLABLES.contains(rem)) return false
+        val clean = rem.lowercase().replace("'", "")
+        if (clean.length < 3) return false
+        if (FuzzyPinyinMatcher.VALID_SYLLABLES.contains(clean)) return false
         val first = fast.firstOrNull { !it.isCloud && !it.isEmoji }
-        if (first != null && first.canonical == rem && first.statScore >= 3.8f) return false
+        if (first != null && first.canonical == clean && first.statScore >= 3.8f) return false
         return true
     }
 
@@ -71,13 +72,19 @@ object InputHostHelper {
             s = when {
                 s.endsWith(rem) -> s.dropLast(rem.length)
                 prevRem.isNotEmpty() && s.endsWith(prevRem) -> s.dropLast(prevRem.length)
-                else -> s.trimEnd { it in 'a'..'z' || it in 'A'..'Z' }
+                else -> s.trimEnd { it in 'a'..'z' || it in 'A'..'Z' || it == '\'' }
             }
         }
         if (lockedDisp.isNotEmpty() && s.endsWith(lockedDisp)) {
             s = s.dropLast(lockedDisp.length)
         }
-        return (s.trimEnd() + lockedDisp).takeLast(maxChars)
+        val combined = s.trimEnd() + lockedDisp
+        var start = combined.length
+        while (start > 0 && combined.length - start < maxChars) {
+            val ch = combined[start - 1]
+            if (ch in '\u4e00'..'\u9fff' || ch.isDigit() || ch.isWhitespace()) start-- else break
+        }
+        return combined.substring(start).trimStart().takeLast(maxChars)
     }
 
     fun extractPrevChineseWord(cleanCtx: String, isKnownHead: (String) -> Boolean): String {
@@ -96,17 +103,7 @@ object InputHostHelper {
         return run.takeLast(minOf(2, run.length))
     }
 
-    fun formatSelectionStats(m: EngineMetrics): String {
-        val total = m.clickTop1Count + m.clickRow1Count + m.clickRow2PlusCount
-        if (total == 0 && m.clickAssocCount == 0 && m.undoBackspaceCount == 0 && m.nnFlipCount == 0) {
-            return "暂无选词样本"
-        }
-        val denom = total.coerceAtLeast(1)
-        val p1 = m.clickTop1Count * 100 / denom
-        val pr1 = m.clickRow1Count * 100 / denom
-        val pr2 = m.clickRow2PlusCount * 100 / denom
-        return "首选=$p1% (${m.clickTop1Count}/$total) | 首排2-5=$pr1% | 二三排=$pr2% | 联想连点=${m.clickAssocCount} | 2s回删=${m.undoBackspaceCount} | 神经改首=${m.nnFlipCount}"
-    }
+    fun formatSelectionStats(m: EngineMetrics): String = m.selectionSummary
 
     fun applyImeInsets(
         outInsets: InputMethodService.Insets,

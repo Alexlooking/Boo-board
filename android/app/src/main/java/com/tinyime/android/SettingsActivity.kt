@@ -109,8 +109,8 @@ class SettingsActivity : AppCompatActivity() {
         })
 
         findViewById<Button>(R.id.btnClearUserDict).setOnClickListener {
-            engine.userDb.clearAll(); engine.decoder.invalidateCache()
-            Toast.makeText(this, "已清空本地个人词频记忆", Toast.LENGTH_SHORT).show()
+            engine.userDb.clearAll(); engine.decoder.invalidateCache(); engine.telemetry.reset()
+            Toast.makeText(this, "已清空本地个人词频记忆与统计", Toast.LENGTH_SHORT).show()
             refreshDiagnosticsOnce()
         }
         findViewById<Button>(R.id.btnImportPersonalPack).setOnClickListener { openPackLauncher.launch(arrayOf("*/*")) }
@@ -129,8 +129,8 @@ class SettingsActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnShareLogMd).setOnClickListener { shareMarkdownLogFile() }
         findViewById<Button>(R.id.btnClearLog).setOnClickListener {
-            TinyLog.clearAll(this)
-            Toast.makeText(this, "已清空日志与崩溃记录", Toast.LENGTH_SHORT).show()
+            TinyLog.clearAll(this); engine.telemetry.reset()
+            Toast.makeText(this, "已清空日志、统计与崩溃记录", Toast.LENGTH_SHORT).show()
             refreshDiagnosticsOnce()
         }
 

@@ -18,6 +18,56 @@ internal object LexiconIndexHelper {
         "yo" to "哟", "ya" to "呀"
     )
 
+    fun loadSingleCharCalib(
+        context: Context,
+        zhLex: HashMap<String, MutableList<Pair<String, Float>>>,
+        singleChars: HashMap<String, MutableList<Pair<String, Float>>>,
+        fuzzyZh: HashMap<String, MutableList<Pair<String, Float>>>
+    ): Int {
+        var loaded = 0
+        val dirtyKeys = HashSet<String>(512)
+        runCatching {
+            context.assets.open("dict/single_char_calib.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
+                for (line in lines) {
+                    val p1 = line.indexOf('\t'); val p2 = if (p1 > 0) line.indexOf('\t', p1 + 1) else -1
+                    if (p1 <= 0 || p2 <= p1) continue
+                    val py = line.substring(0, p1); val ch = line.substring(p1 + 1, p2)
+                    val sc = line.substring(p2 + 1).toFloatOrNull() ?: continue
+                    val sList = singleChars.getOrPut(py) { ArrayList(16) }
+                    val sIdx = sList.indexOfFirst { it.first == ch }
+                    if (sIdx >= 0) {
+                        if (sc > sList[sIdx].second) sList[sIdx] = ch to sc
+                    } else if (sList.size < 420) {
+                        sList.add(ch to sc)
+                    } else if (sc > sList.last().second) {
+                        sList[sList.lastIndex] = ch to sc
+                    }
+                    val zList = zhLex.getOrPut(py) { ArrayList(8) }
+                    val zIdx = zList.indexOfFirst { it.first == ch }
+                    if (zIdx >= 0) {
+                        if (sc > zList[zIdx].second) zList[zIdx] = ch to sc
+                    } else if (zList.size < 28) {
+                        zList.add(ch to sc)
+                    } else if (sc > zList.last().second) {
+                        zList[zList.lastIndex] = ch to sc
+                    }
+                    dirtyKeys.add(py)
+                    indexFuzzy(fuzzyZh, py, ch, sc, resort = false)
+                    loaded++
+                }
+            }
+        }
+        val dirtyFuzzy = HashSet<String>(dirtyKeys.size)
+        for (py in dirtyKeys) {
+            singleChars[py]?.sortByDescending { it.second }
+            zhLex[py]?.sortByDescending { it.second }
+            val norm = FuzzyPinyinMatcher.normalizeFuzzyKey(py)
+            if (norm != py) dirtyFuzzy.add(norm)
+        }
+        for (fk in dirtyFuzzy) fuzzyZh[fk]?.sortByDescending { it.second }
+        return loaded
+    }
+
     fun loadPolyphoneChars(
         context: Context,
         zhLex: HashMap<String, MutableList<Pair<String, Float>>>,

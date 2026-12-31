@@ -133,6 +133,55 @@ SUITE_LONG_AND_CTX = [
     ("waimai", "外卖", "点"), ("kuaidi", "快递", "拿"),
 ]
 
+SUITE_SINGLE_SYL_ZERO_INIT = [
+    ("guai", "怪"), ("xian", "先"), ("xiao", "小"), ("tian", "天"),
+    ("bian", "变"), ("kuai", "快"), ("jian", "间"), ("jiao", "叫"),
+    ("jie", "借"), ("jue", "绝"), ("lian", "连"), ("liang", "两"),
+    ("liao", "了"), ("diao", "掉"), ("die", "爹"), ("qie", "且"),
+    ("huan", "还"), ("yuan", "元"), ("xuan", "选"), ("tuan", "团"),
+    ("luan", "乱"), ("tiao", "条"), ("tie", "铁"), ("cuan", "窜"),
+    ("dia", "嗲"), ("pie", "撇"), ("shua", "刷"), ("teng", "疼"),
+    ("qiong", "穷"), ("gui", "贵"), ("suan", "算"), ("kan", "看"),
+    ("ting", "听"), ("shuo", "说"), ("chi", "吃"), ("he", "喝"),
+    ("zou", "走"), ("pao", "跑"), ("mai", "买"), ("gei", "给"),
+    ("fang", "放"), ("ba", "吧"),
+    ("gu'ai", "骨癌"), ("xi'an", "西安"), ("bi'an", "彼岸"), ("ku'ai", "酷爱"),
+    ("ti'an", "提案"), ("pi'ao", "皮袄"),
+    ("ba", "爸"), ("jie", "姐"), ("guai", "乖"), ("shuai", "帅"),
+    ("shuang", "爽"), ("gua", "瓜"), ("kun", "困"), ("sha", "傻"),
+]
+
+SUITE_REAL_LOG_ANTI_POLLUTE = [
+    ("zenmenengguai", "怎么能怪", ""),
+    ("wobushixiang", "我不是想", ""),
+    ("zhebuyiyang", "这不一样", ""),
+    ("huiqu", "回去", ""),
+    ("nihen", "你很", ""),
+    ("taiqibianzi", "抬起鞭子", ""),
+    ("buhuixiang", "不会像", ""),
+    ("huaini", "怀念", ""),
+    ("maoceng", "毛层", ""),
+    ("chouni", "瞅你", ""),
+    ("buhuixiang", "不会想", ""),
+    ("taiqibianzi", "抬起辫子", ""),
+    ("huiqu", "会去", ""),
+    ("huaini", "坏你", ""),
+    ("huaini", "怀你", ""),
+    ("nihen", "你狠", ""),
+    ("xian", "先", "你在"),
+    ("guai", "怪", "怎么能"),
+    ("guai", "怪", "好的，"),
+    ("zhidao", "知道", "嗯嗯，"),
+    ("kuai", "快", "稍微"),
+    ("tian", "天", "今"),
+    ("bian", "变", "改"),
+    ("lian", "连", "一直"),
+    ("jiao", "叫", "大声"),
+    ("jie", "借", "想"),
+    ("xiao", "小", "有点"),
+    ("yuan", "元", "十"),
+]
+
 ALL_SUITES = [
     ("1. 2-char everyday", SUITE_2CHAR_COMMON, False),
     ("2. Fuzzy protection & recall", SUITE_FUZZY_PROTECT, True),
@@ -141,4 +190,6 @@ ALL_SUITES = [
     ("5. Partial-pinyin prefix", SUITE_PARTIAL_PREFIX, False),
     ("6. Abbr & mixed-abbr", SUITE_ABBR_MIXED, False),
     ("7. Long phrases & prev-ctx", SUITE_LONG_AND_CTX, True),
+    ("8. Single-syl & zero-init", SUITE_SINGLE_SYL_ZERO_INIT, False),
+    ("9. Real log & anti-pollute", SUITE_REAL_LOG_ANTI_POLLUTE, True),
 ]

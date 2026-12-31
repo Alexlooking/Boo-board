@@ -7,16 +7,14 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.tinyime.android.TinyLog
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import kotlin.math.exp
-import kotlin.math.ln
 
-data class UserWordEntry(val pinyin: String, val word: String, val freq: Int, val lastTs: Long)
+data class UserWordEntry(val pinyin: String, val word: String, val freq: Int, val lastTs: Long, val manualHits: Int = 0)
 data class UserBigramEntry(val prevWord: String, val nextWord: String, val freq: Int, val lastTs: Long)
 
 /**
  * L1 local personal dictionary & personal bigram store backed by ConcurrentHashMap and async SQLite WAL.
  */
-class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.db", null, 2) {
+class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.db", null, 3) {
     private val cache = ConcurrentHashMap<String, MutableMap<String, UserWordEntry>>()
     private val abbrCache = ConcurrentHashMap<String, MutableMap<String, UserWordEntry>>()
     private val bigramCache = ConcurrentHashMap<String, MutableMap<String, UserBigramEntry>>()
@@ -37,10 +35,8 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS user_words (
-                pinyin TEXT NOT NULL,
-                word TEXT NOT NULL,
-                freq INTEGER NOT NULL,
-                last_ts INTEGER NOT NULL,
+                pinyin TEXT NOT NULL, word TEXT NOT NULL, freq INTEGER NOT NULL,
+                last_ts INTEGER NOT NULL, manual_hits INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (pinyin, word)
             )
             """.trimIndent()
@@ -50,6 +46,10 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createBigramTable(db)
+        if (oldVersion < 3) {
+            runCatching { db.execSQL("ALTER TABLE user_words ADD COLUMN manual_hits INTEGER NOT NULL DEFAULT 0") }
+            runCatching { db.execSQL("UPDATE user_words SET manual_hits = CASE WHEN freq > 8 THEN freq - 8 ELSE 0 END") }
+        }
     }
 
     private fun createBigramTable(db: SQLiteDatabase) {
@@ -69,10 +69,10 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
     fun warmUpCache() {
         cache.clear(); abbrCache.clear(); bigramCache.clear()
         var count = 0
-        readableDatabase.rawQuery("SELECT pinyin, word, freq, last_ts FROM user_words", null).use { cur ->
+        readableDatabase.rawQuery("SELECT pinyin, word, freq, last_ts, manual_hits FROM user_words", null).use { cur ->
             while (cur.moveToNext()) {
                 val py = cur.getString(0); val w = cur.getString(1)
-                val entry = UserWordEntry(py, w, cur.getInt(2), cur.getLong(3))
+                val entry = UserWordEntry(py, w, cur.getInt(2), cur.getLong(3), cur.getInt(4))
                 cache.getOrPut(py) { ConcurrentHashMap() }[w] = entry
                 indexAbbr(entry)
                 count++
@@ -99,48 +99,37 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         abbrCache.getOrPut(abbr) { ConcurrentHashMap() }[entry.word] = entry
     }
 
-    private fun decayedScore(freq: Int, lastTs: Long, nowMs: Long, scale: Double = 1.2, maxVal: Float = 3.5f): Float {
-        val ageDays = ((nowMs - lastTs).coerceAtLeast(0L)) / 86_400_000.0
-        return (scale * ln(1.0 + freq) * exp(-0.02 * ageDays)).toFloat().coerceAtMost(maxVal)
-    }
+    fun getStrongPinnedCandidate(
+        pinyin: String,
+        dictHits: List<Pair<String, Float>>? = null,
+        knownMultiWords: Set<String>? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): Pair<String, Float>? = UserDictScorer.pickStrongPin(cache[pinyin], dictHits, knownMultiWords, nowMs)
 
-    private fun scoreBucket(bucket: Map<String, UserWordEntry>?, nowMs: Long): List<Pair<String, Float>> {
-        if (bucket.isNullOrEmpty()) return emptyList()
-        return bucket.values.map { e -> e.word to decayedScore(e.freq, e.lastTs, nowMs) }
-            .sortedByDescending { it.second }
-    }
-
-    fun getStrongPinnedCandidate(pinyin: String, nowMs: Long = System.currentTimeMillis()): Pair<String, Float>? {
-        val bucket = cache[pinyin] ?: return null
-        var best: Pair<String, Float>? = null
-        for (e in bucket.values) {
-            if (e.word.length < 2) continue
-            val ageDays = ((nowMs - e.lastTs).coerceAtLeast(0L)) / 86_400_000.0
-            if ((e.freq >= 4 && ageDays <= 21.0) || e.freq >= 8) {
-                val sc = decayedScore(e.freq, e.lastTs, nowMs)
-                if (best == null || sc > best.second) best = e.word to sc
-            }
-        }
-        return best
-    }
+    fun getDpCandidates(
+        pinyin: String,
+        dictHits: List<Pair<String, Float>>?,
+        knownMultiWords: Set<String>?,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<Pair<String, Float>> = UserDictScorer.scoreDpCandidates(cache[pinyin], dictHits, knownMultiWords, nowMs)
 
     fun getBoostCandidates(pinyin: String, nowMs: Long = System.currentTimeMillis()): List<Pair<String, Float>> =
-        scoreBucket(cache[pinyin], nowMs)
+        UserDictScorer.scoreBucket(cache[pinyin], nowMs)
 
     fun getAbbrBoostCandidates(abbr: String, nowMs: Long = System.currentTimeMillis()): List<Pair<String, Float>> =
-        scoreBucket(abbrCache[abbr], nowMs)
+        UserDictScorer.scoreBucket(abbrCache[abbr], nowMs)
 
     fun hasBigramHead(prevWord: String): Boolean = bigramCache[prevWord]?.isNotEmpty() == true
 
     fun getBigramBonus(prevWord: String, nextWord: String, nowMs: Long = System.currentTimeMillis()): Float {
         val e = bigramCache[prevWord]?.get(nextWord) ?: return 0f
-        return decayedScore(e.freq, e.lastTs, nowMs, scale = 0.75, maxVal = 2.4f)
+        return UserDictScorer.decayedScore(e.freq, e.lastTs, nowMs, scale = 0.75, maxVal = 2.4f)
     }
 
     fun getNextWords(prevWord: String, limit: Int = 5, nowMs: Long = System.currentTimeMillis()): List<String> {
         val bucket = bigramCache[prevWord] ?: return emptyList()
         return bucket.values
-            .sortedByDescending { decayedScore(it.freq, it.lastTs, nowMs, scale = 0.75, maxVal = 2.4f) }
+            .sortedByDescending { UserDictScorer.decayedScore(it.freq, it.lastTs, nowMs, scale = 0.75, maxVal = 2.4f) }
             .take(limit).map { it.nextWord }
     }
 
@@ -150,7 +139,8 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         val bucket = cache.getOrPut(pinyin) { ConcurrentHashMap() }
         val prev = bucket[word]
         val nextFreq = (prev?.freq ?: 0) + boostWeight.coerceAtLeast(1)
-        val updated = UserWordEntry(pinyin, word, nextFreq, now)
+        val nextManual = (prev?.manualHits ?: 0) + boostWeight.coerceAtLeast(1)
+        val updated = UserWordEntry(pinyin, word, nextFreq, now, nextManual)
         bucket[word] = updated
         indexAbbr(updated)
         if (prev == null) totalEntries++
@@ -158,7 +148,7 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         writeExec.execute {
             runCatching {
                 val cv = ContentValues().apply {
-                    put("pinyin", pinyin); put("word", word); put("freq", nextFreq); put("last_ts", now)
+                    put("pinyin", pinyin); put("word", word); put("freq", nextFreq); put("last_ts", now); put("manual_hits", nextManual)
                 }
                 writableDatabase.insertWithOnConflict("user_words", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             }.onFailure { err -> TinyLog.e("UserDb", "recordCommit failed", err) }
@@ -213,7 +203,7 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
             val bucket = cache.getOrPut(py) { ConcurrentHashMap() }
             val prev = bucket[w]
             val freq = maxOf(prev?.freq ?: 0, rawFreq.coerceIn(1, 8))
-            val entry = UserWordEntry(py, w, freq, now)
+            val entry = UserWordEntry(py, w, freq, now, prev?.manualHits ?: 0)
             bucket[w] = entry; indexAbbr(entry)
             if (prev == null) totalEntries++
             accepted.add(entry)
@@ -224,7 +214,7 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         try {
             for (e in accepted) {
                 val cv = ContentValues().apply {
-                    put("pinyin", e.pinyin); put("word", e.word); put("freq", e.freq); put("last_ts", e.lastTs)
+                    put("pinyin", e.pinyin); put("word", e.word); put("freq", e.freq); put("last_ts", e.lastTs); put("manual_hits", e.manualHits)
                 }
                 db.insertWithOnConflict("user_words", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             }
@@ -240,6 +230,7 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         val bucket = cache[pinyin] ?: return
         val prev = bucket[word] ?: return
         val nextFreq = prev.freq - 2
+        val nextManual = (prev.manualHits - 2).coerceAtLeast(0)
         if (nextFreq <= 0) {
             bucket.remove(word)
             if (word.length >= 2) {
@@ -250,11 +241,11 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
                 runCatching { writableDatabase.delete("user_words", "pinyin=? AND word=?", arrayOf(pinyin, word)) }
             }
         } else {
-            val updated = prev.copy(freq = nextFreq)
+            val updated = prev.copy(freq = nextFreq, manualHits = nextManual)
             bucket[word] = updated; indexAbbr(updated)
             writeExec.execute {
                 runCatching {
-                    val cv = ContentValues().apply { put("freq", nextFreq) }
+                    val cv = ContentValues().apply { put("freq", nextFreq); put("manual_hits", nextManual) }
                     writableDatabase.update("user_words", cv, "pinyin=? AND word=?", arrayOf(pinyin, word))
                 }
             }

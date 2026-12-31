@@ -13,6 +13,7 @@ import com.tinyime.android.R
 import com.tinyime.android.engine.CandidateItem
 import com.tinyime.android.engine.ImeEngine
 import com.tinyime.android.engine.InputLangMode
+import com.tinyime.android.engine.PickSource
 
 /**
  * Owns the candidate strip, toolbar controls, 5-column expanded grid,
@@ -22,7 +23,7 @@ class CandidateBarController(
     root: View,
     context: Context,
     private val engine: ImeEngine,
-    onCandidatePicked: (CandidateItem) -> Unit,
+    private val onCandidatePicked: (CandidateItem, PickSource) -> Unit,
     onDismissSuggestions: () -> Unit,
     onToggleTrad: () -> Unit,
     onToggleZhEn: () -> Unit,
@@ -37,15 +38,16 @@ class CandidateBarController(
     private val btnTradToggle: TextView = root.findViewById(R.id.btnTradToggle)
     private val btnLangMode: TextView = root.findViewById(R.id.btnLangMode)
     private val tvModelBadge: TextView = root.findViewById(R.id.tvModelBadge)
+    private val stripRv: RecyclerView = root.findViewById(R.id.rvCandidates)
 
-    private val stripAdapter = CandidateAdapter(isGrid = false, onClick = onCandidatePicked)
-    private val expandedAdapter = CandidateAdapter(isGrid = true, onClick = onCandidatePicked)
+    private val stripAdapter = CandidateAdapter(isGrid = false) { item -> onCandidatePicked(item, resolvePickSource(item, false)) }
+    private val expandedAdapter = CandidateAdapter(isGrid = true) { item -> onCandidatePicked(item, PickSource.SCROLLED_OR_EXPANDED) }
 
     var displayedStrip: List<CandidateItem> = emptyList()
         private set
 
     init {
-        root.findViewById<RecyclerView>(R.id.rvCandidates).apply {
+        stripRv.apply {
             layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
             adapter = stripAdapter
             stripAdapter.attachTo(this)
@@ -74,10 +76,19 @@ class CandidateBarController(
         tvModelBadge.text = InputHostHelper.resolveBadge(isSecure, engine.isInitialized, engine.getMetrics())
     }
 
-    fun rankOf(item: CandidateItem): Int =
-        displayedStrip.indexOfFirst {
+    fun resolvePickSource(item: CandidateItem, fromGrid: Boolean): PickSource {
+        if (fromGrid) return PickSource.SCROLLED_OR_EXPANDED
+        val idx = displayedStrip.indexOfFirst {
             it.canonical == item.canonical && it.isCloud == item.isCloud && it.isEmoji == item.isEmoji
-        }.let { if (it >= 0) it else 6 }
+        }
+        if (idx <= 0) return if (idx == 0) PickSource.TOP1 else PickSource.SCROLLED_OR_EXPANDED
+        val lm = stripRv.layoutManager as? LinearLayoutManager ?: return PickSource.SCROLLED_OR_EXPANDED
+        val firstVis = lm.findFirstVisibleItemPosition()
+        val lastComp = lm.findLastCompletelyVisibleItemPosition()
+        val lastVis = lm.findLastVisibleItemPosition()
+        val visCap = if (lastComp > 0) lastComp else (lastVis - 1).coerceAtLeast(1)
+        return if (firstVis == 0 && idx <= visCap) PickSource.ROW1_VISIBLE else PickSource.SCROLLED_OR_EXPANDED
+    }
 
     fun render(
         session: ComposingSession,

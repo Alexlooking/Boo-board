@@ -73,9 +73,16 @@ def assemble_v3(downloads: Path, out_dir: Path) -> None:
             l2_best[key] = sc2
 
     for key, wt in wx_zi_wt.items():
-        if key in singles and singles[key] > -13.4:
-            sc_zi = -12.0 + (min(math.log10(1 + wt), 7.68) / 7.68) * 9.0
-            singles[key] = round(0.30 * singles[key] + 0.70 * sc_zi, 4)
+        sc_zi = -12.0 + (min(math.log10(1 + wt), 7.68) / 7.68) * 9.0
+        cur = singles.get(key, -99.0)
+        if cur > -13.4:
+            singles[key] = round(0.30 * cur + 0.70 * sc_zi, 4)
+        elif wt >= 400:
+            try:
+                key[1].encode("gb2312")
+                singles[key] = round(min(-6.50, 0.30 * max(cur, -13.8) + 0.70 * sc_zi), 4)
+            except UnicodeEncodeError:
+                pass
 
     print(f"[2/6] Wanxiang parsed in {time.perf_counter()-t0:.1f}s: {dict(wx_counts)}")
 
