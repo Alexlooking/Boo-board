@@ -84,7 +84,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
         val parsed = DecoderScorer.parseCleanInput(raw) ?: return emptyList()
         val (s, aposCum, rawEndMap, hasApos) = parsed
         val n = s.length; val rawLen = raw.length
-        val cacheKey = "${if (includeUserDict) 1 else 0}:${if (fuzzyEnabled) 1 else 0}:${if (fuzzyLnFh) 1 else 0}:${if (typoCorrect) 1 else 0}:$prevWord:${if (hasApos) aposCum.joinToString("") else ""}:$s"
+        val cacheKey = "${if (includeUserDict) 1 else 0}:${if (fuzzyEnabled) 1 else 0}:${if (fuzzyLnFh) 1 else 0}:${if (typoCorrect) 1 else 0}:$prevWord:${aposCum?.joinToString("").orEmpty()}:$s"
         synchronized(cacheLock) { decodeCache[cacheKey] }?.let { return it }
 
         val snap = data
