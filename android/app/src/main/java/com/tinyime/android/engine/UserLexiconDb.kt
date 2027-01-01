@@ -14,7 +14,7 @@ data class UserBigramEntry(val prevWord: String, val nextWord: String, val freq:
 /**
  * L1 local personal dictionary & personal bigram store backed by ConcurrentHashMap and async SQLite WAL.
  */
-class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.db", null, 3) {
+class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.db", null, 4) {
     private val cache = ConcurrentHashMap<String, MutableMap<String, UserWordEntry>>()
     private val abbrCache = ConcurrentHashMap<String, MutableMap<String, UserWordEntry>>()
     private val bigramCache = ConcurrentHashMap<String, MutableMap<String, UserBigramEntry>>()
@@ -49,6 +49,10 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         if (oldVersion < 3) {
             runCatching { db.execSQL("ALTER TABLE user_words ADD COLUMN manual_hits INTEGER NOT NULL DEFAULT 0") }
             runCatching { db.execSQL("UPDATE user_words SET manual_hits = CASE WHEN freq > 8 THEN freq - 8 ELSE 0 END") }
+        }
+        if (oldVersion < 4) {
+            runCatching { db.execSQL("DELETE FROM user_bigrams") }
+            TinyLog.i("UserDb", "Cleared polluted user_bigrams on v4 migration (user_words preserved)")
         }
     }
 
@@ -110,36 +114,36 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         pinyin: String,
         dictHits: List<Pair<String, Float>>?,
         knownMultiWords: Set<String>?,
+        isFullSpan: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
-    ): List<Pair<String, Float>> = UserDictScorer.scoreDpCandidates(cache[pinyin], dictHits, knownMultiWords, nowMs)
+    ): List<Pair<String, Float>> = UserDictScorer.scoreDpCandidates(cache[pinyin], dictHits, knownMultiWords, isFullSpan, nowMs)
 
     fun getBoostCandidates(pinyin: String, nowMs: Long = System.currentTimeMillis()): List<Pair<String, Float>> =
         UserDictScorer.scoreBucket(cache[pinyin], nowMs)
 
-    fun getAbbrBoostCandidates(abbr: String, nowMs: Long = System.currentTimeMillis()): List<Pair<String, Float>> =
-        UserDictScorer.scoreBucket(abbrCache[abbr], nowMs)
+    fun getAbbrBoostCandidates(abbr: String, knownMultiWords: Set<String>? = null, nowMs: Long = System.currentTimeMillis()): List<Pair<String, Float>> =
+        UserDictScorer.scoreAbbrBucket(abbrCache[abbr], knownMultiWords, nowMs)
 
-    fun hasBigramHead(prevWord: String): Boolean = bigramCache[prevWord]?.isNotEmpty() == true
+    fun hasBigramHead(prevWord: String): Boolean = bigramCache[prevWord]?.any { it.value.freq >= 2 } == true
 
-    fun getBigramBonus(prevWord: String, nextWord: String, nowMs: Long = System.currentTimeMillis()): Float {
-        val e = bigramCache[prevWord]?.get(nextWord) ?: return 0f
-        return UserDictScorer.decayedScore(e.freq, e.lastTs, nowMs, scale = 0.75, maxVal = 2.4f)
-    }
+    fun getBigramBonus(prevWord: String, nextWord: String, nowMs: Long = System.currentTimeMillis()): Float =
+        UserDictScorer.scoreBigramBonus(bigramCache[prevWord]?.get(nextWord), nowMs)
 
     fun getNextWords(prevWord: String, limit: Int = 5, nowMs: Long = System.currentTimeMillis()): List<String> {
         val bucket = bigramCache[prevWord] ?: return emptyList()
         return bucket.values
-            .sortedByDescending { UserDictScorer.decayedScore(it.freq, it.lastTs, nowMs, scale = 0.75, maxVal = 2.4f) }
+            .filter { it.freq >= 2 }
+            .sortedByDescending { UserDictScorer.scoreBigramBonus(it, nowMs) }
             .take(limit).map { it.nextWord }
     }
 
-    fun recordCommit(pinyin: String, word: String, boostWeight: Int = 1) {
-        if (pinyin.isBlank() || word.isBlank()) return
+    fun recordCommit(pinyin: String, word: String, freqDelta: Int = 1, manualDelta: Int = 1) {
+        if (pinyin.isBlank() || word.isBlank() || word.length > 6 || pinyin.length > 28) return
         val now = System.currentTimeMillis()
         val bucket = cache.getOrPut(pinyin) { ConcurrentHashMap() }
         val prev = bucket[word]
-        val nextFreq = (prev?.freq ?: 0) + boostWeight.coerceAtLeast(1)
-        val nextManual = (prev?.manualHits ?: 0) + boostWeight.coerceAtLeast(1)
+        val nextFreq = (prev?.freq ?: 0) + freqDelta.coerceAtLeast(1)
+        val nextManual = (prev?.manualHits ?: 0) + manualDelta.coerceAtLeast(0)
         val updated = UserWordEntry(pinyin, word, nextFreq, now, nextManual)
         bucket[word] = updated
         indexAbbr(updated)
@@ -226,11 +230,11 @@ class UserLexiconDb(context: Context) : SQLiteOpenHelper(context, "tinyime_user.
         return accepted.size
     }
 
-    fun penalizeBackspace(pinyin: String, word: String) {
+    fun penalizeBackspace(pinyin: String, word: String, freqPenalty: Int = 2, manualPenalty: Int = 2) {
         val bucket = cache[pinyin] ?: return
         val prev = bucket[word] ?: return
-        val nextFreq = prev.freq - 2
-        val nextManual = (prev.manualHits - 2).coerceAtLeast(0)
+        val nextFreq = prev.freq - maxOf(2, freqPenalty)
+        val nextManual = (prev.manualHits - maxOf(2, manualPenalty)).coerceAtLeast(0)
         if (nextFreq <= 0) {
             bucket.remove(word)
             if (word.length >= 2) {

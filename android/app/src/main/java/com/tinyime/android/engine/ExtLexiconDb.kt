@@ -194,21 +194,24 @@ class ExtLexiconDb(context: Context) {
 
     private fun collectCandidateSpans(s: String): List<String> {
         val syls = FuzzyPinyinMatcher.splitBest(s)
-        val cap = if (s.length > 16) 10 else 14
-        val out = LinkedHashSet<String>(16)
+        val cap = 20
+        val out = LinkedHashSet<String>(24)
+        if (s.length in 3..24) out.add(s)
         if (syls.size >= 2) {
-            val indices = if (s.length > 16) syls.indices.reversed() else syls.indices
-            for (i in indices) {
-                val sb = StringBuilder(24).append(syls[i])
-                for (len in 2..minOf(4, syls.size - i)) {
+            for (i in syls.indices) {
+                val sb = StringBuilder(20).append(syls[i])
+                for (len in 2..minOf(3, syls.size - i)) {
                     sb.append(syls[i + len - 1])
                     if (sb.length <= 24) out.add(sb.toString())
-                    if (out.size >= cap) break
+                    if (out.size >= cap) return out.toList()
                 }
+            }
+            for (i in 0..(syls.size - 4)) {
+                val span4 = syls[i] + syls[i + 1] + syls[i + 2] + syls[i + 3]
+                if (span4.length <= 24) out.add(span4)
                 if (out.size >= cap) break
             }
         }
-        if (s.length in 3..24) out.add(s)
         return out.toList()
     }
 

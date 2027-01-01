@@ -46,12 +46,21 @@ object CandidateBarShaper {
             return out
         }
 
+        val pLen = primary.canonical.length
+        val localFullCount = localItems.count { it.consumedLen == rawPinyin.length }
         val secondLocal = localItems.getOrNull(1)
         if (secondLocal != null && (primary.segCount < primary.canonical.length || secondLocal.consumedLen == rawPinyin.length)) {
             if (seen.add(secondLocal.canonical)) out.add(secondLocal)
         }
 
-        val localFullCount = localItems.count { it.consumedLen == rawPinyin.length }
+        if (pLen == 4 && localFullCount >= 3) {
+            localItems.getOrNull(2)?.let { if (seen.add(it.canonical)) out.add(it) }
+        } else if (pLen in 5..6) {
+            collectShortPrefixes(rawItems, rawPinyin.length, seen).firstOrNull()?.let {
+                if (seen.add(it.canonical)) out.add(it)
+            }
+        }
+
         val maxCloud = if (localFullCount <= 1) 2 else 1
         var cloudAdded = 0
         for (c in rawItems) {
@@ -107,7 +116,7 @@ object CandidateBarShaper {
     }
 
     private fun isLongPhraseMode(primary: CandidateItem, rawPinyin: String): Boolean =
-        rawPinyin.length >= 10 && primary.consumedLen == rawPinyin.length && primary.canonical.length >= 5
+        primary.consumedLen == rawPinyin.length && (primary.canonical.length >= 7 || rawPinyin.length >= 18)
 
     private fun collectShortPrefixes(rawItems: List<CandidateItem>, rawLen: Int, seen: Set<String>): List<CandidateItem> =
         rawItems.filter {

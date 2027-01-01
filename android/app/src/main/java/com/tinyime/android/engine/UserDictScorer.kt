@@ -29,6 +29,7 @@ internal object UserDictScorer {
         if (bucket.isNullOrEmpty()) return null
         val l1Top = dictHits?.firstOrNull()
         val hasStrongL1 = l1Top != null && l1Top.second >= -6.8f
+        if (hasStrongL1) return null
         var best: Triple<String, Float, Float>? = null
         for (e in bucket.values) {
             if (e.word.length < 2) continue
@@ -36,8 +37,7 @@ internal object UserDictScorer {
             val inThisPyDict = dictSc != null
             val isKnownOther = !inThisPyDict && knownMultiWords?.contains(e.word) == true
             if (e.manualHits == 0 && isKnownOther) continue
-            val eligible = e.manualHits >= 3 || (e.manualHits >= 2 && !hasStrongL1) ||
-                (e.manualHits == 0 && !hasStrongL1 && !inThisPyDict && !isKnownOther && e.freq >= 3)
+            val eligible = e.manualHits >= 2 || (e.manualHits == 0 && !inThisPyDict && !isKnownOther && e.freq >= 3)
             if (!eligible) continue
             val sc = decayedScore(if (e.manualHits > 0) e.manualHits + 2 else e.freq, e.lastTs, nowMs)
             val tieSc = dictSc ?: -9.0f
@@ -53,6 +53,7 @@ internal object UserDictScorer {
         bucket: Map<String, UserWordEntry>?,
         dictHits: List<Pair<String, Float>>?,
         knownMultiWords: Set<String>?,
+        isFullSpan: Boolean = false,
         nowMs: Long
     ): List<Pair<String, Float>> {
         if (bucket.isNullOrEmpty()) return emptyList()
@@ -64,17 +65,46 @@ internal object UserDictScorer {
                 if (e.manualHits == 0 && dictSc == null && knownMultiWords?.contains(e.word) == true) continue
                 val base = dictSc ?: (-7.2f - 0.3f * e.word.length)
                 val scored = if (e.manualHits > 0) {
-                    (base + decayedScore(e.manualHits, e.lastTs, nowMs, scale = 1.20, maxVal = 3.2f)).coerceAtMost(-3.2f)
+                    val bon = decayedScore(e.manualHits, e.lastTs, nowMs, scale = 0.55, maxVal = 2.2f)
+                    val cap = if (e.manualHits < 3 && l1Top != null && l1Top.first != e.word && l1Top.second >= -6.0f) {
+                        l1Top.second - 0.10f
+                    } else -3.4f
+                    minOf(base + bon, cap)
                 } else {
                     val priorBon = (0.28 * ln(1.0 + e.freq)).toFloat().coerceAtMost(0.65f)
                     val capped = if (l1Top != null && l1Top.first != e.word && l1Top.second >= -6.2f) l1Top.second - 0.18f else -3.6f
                     minOf(base + priorBon, capped)
                 }
                 out.add(e.word to scored)
-            } else if (e.manualHits > 0) {
-                out.add(e.word to decayedScore(e.manualHits, e.lastTs, nowMs, scale = 1.0, maxVal = 2.2f))
+            } else if (isFullSpan && e.manualHits >= 2) {
+                val base = dictSc ?: -9.8f
+                val bon = decayedScore(e.manualHits - 1, e.lastTs, nowMs, scale = 0.50, maxVal = 1.6f)
+                out.add(e.word to (base + bon).coerceAtMost(-4.2f))
             }
         }
         return out.sortedWith(compareByDescending<Pair<String, Float>> { it.second }.thenBy { it.first })
+    }
+
+    fun scoreAbbrBucket(
+        bucket: Map<String, UserWordEntry>?,
+        knownMultiWords: Set<String>?,
+        nowMs: Long
+    ): List<Pair<String, Float>> {
+        if (bucket.isNullOrEmpty()) return emptyList()
+        val out = ArrayList<Pair<String, Float>>(bucket.size)
+        for (e in bucket.values) {
+            if (e.word.length < 2) continue
+            if (e.manualHits == 0 && knownMultiWords?.contains(e.word) == true) continue
+            val bon = if (e.manualHits > 0) decayedScore(e.manualHits, e.lastTs, nowMs, scale = 0.55, maxVal = 1.8f)
+            else (0.22 * ln(1.0 + e.freq)).toFloat().coerceAtMost(0.50f)
+            val sc = (-6.6f - 0.15f * e.word.length + bon).coerceAtMost(-4.6f)
+            out.add(e.word to sc)
+        }
+        return out.sortedWith(compareByDescending<Pair<String, Float>> { it.second }.thenBy { it.first })
+    }
+
+    fun scoreBigramBonus(entry: UserBigramEntry?, nowMs: Long): Float {
+        if (entry == null || entry.freq < 2) return 0f
+        return decayedScore(entry.freq - 1, entry.lastTs, nowMs, scale = 0.50, maxVal = 1.4f)
     }
 }

@@ -216,19 +216,26 @@ class LexiconEnv:
             return {}
         syls = split_syllables(s)
         spans = []
+        if 3 <= len(s) <= 24:
+            spans.append(s)
         if len(syls) >= 2:
             for i in range(len(syls)):
                 cur = syls[i]
-                for l in range(2, min(4, len(syls) - i) + 1):
+                for l in range(2, min(3, len(syls) - i) + 1):
                     cur += syls[i + l - 1]
                     if len(cur) <= 24 and cur not in spans:
                         spans.append(cur)
-                    if len(spans) >= 14:
+                    if len(spans) >= 20:
                         break
-                if len(spans) >= 14:
+                if len(spans) >= 20:
                     break
-        if 3 <= len(s) <= 24 and s not in spans:
-            spans.append(s)
+            if len(spans) < 20 and len(syls) >= 4:
+                for i in range(len(syls) - 3):
+                    span4 = "".join(syls[i:i + 4])
+                    if len(span4) <= 24 and span4 not in spans:
+                        spans.append(span4)
+                    if len(spans) >= 20:
+                        break
         if not spans:
             return {}
         ph = ",".join("?" * len(spans))

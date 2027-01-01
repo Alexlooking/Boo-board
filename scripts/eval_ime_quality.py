@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline 400+ case Golden Regression Suite comparing Boo-board v2.3.0 vs v2.5.0-beta.1 decoding."""
+"""Offline 400+ case Golden Regression Suite comparing Boo-board v2.3.0 vs v2.5.0 decoding."""
 
 import math
 import sys
@@ -7,57 +7,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
+from eval_day1_and_midlen import (  # noqa: E402
+    PARTICLE_TAIL, clean_clause_ctx, eff_syl_len, extract_prev_word,
+    lattice_uni, parse_input, run_day1_and_midlen_gates, zero_split_pen,
+)
 from eval_ime_env import LexiconEnv, decode_v23  # noqa: E402
 from ime_benchmark_cases import ALL_SUITES  # noqa: E402
 from v3_lexicon_utils import VALID_SYLLABLES, normalize_fuzzy_key, split_syllables  # noqa: E402
-
-PARTICLE_TAIL = {
-    "b": [("吧", -5.78), ("不", -5.71)], "l": [("了", -4.32)],
-    "m": [("吗", -5.65), ("嘛", -6.40)], "n": [("呢", -5.75)],
-    "a": [("啊", -5.50)], "d": [("的", -2.87)],
-}
-
-
-def clean_clause_ctx(ctx: str, max_chars: int = 8) -> str:
-    i = len(ctx)
-    while i > 0 and len(ctx) - i < max_chars:
-        ch = ctx[i - 1]
-        if "\u4e00" <= ch <= "\u9fff" or ch.isdigit() or ch.isspace(): i -= 1
-        else: break
-    return ctx[i:].lstrip()[-max_chars:]
-
-
-def extract_prev_word(ctx: str, known_heads: set[str]) -> str:
-    if not ctx: return ""
-    for k in range(min(4, len(ctx)), 0, -1):
-        if ctx[-k:] in known_heads: return ctx[-k:]
-    return ctx[-min(2, len(ctx)):]
-
-
-def lattice_uni(w: str, raw: float) -> float:
-    return raw if len(w) <= 2 else raw - max(0.0, -5.4 - raw) * (0.28 * min(3, len(w) - 2))
-
-
-def eff_syl_len(w: str, sub: str) -> int:
-    return len(w) - 1 if len(w) >= 2 and w.endswith("儿") and not sub.endswith("er") else len(w)
-
-
-def zero_split_pen(w: str, sub: str, is_l2: bool = False) -> float:
-    el = eff_syl_len(w, sub)
-    if el <= 1: return 0.0
-    ms = 1 if sub in VALID_SYLLABLES else len(split_syllables(sub))
-    if ms <= 0 or el <= ms: return 0.0
-    return (-4.20 if is_l2 else -3.60) if ms == 1 else -1.80 * (el - ms)
-
-
-def parse_input(raw: str) -> tuple[str, list[int] | None, bool]:
-    s_chars, apos_cum, has_apos, ac, prev_ap = [], [], False, 0, False
-    for ch in raw:
-        if ch.isalpha(): s_chars.append(ch.lower()); apos_cum.append(ac); prev_ap = False
-        elif ch == "'" and s_chars:
-            has_apos = True
-            if not prev_ap: ac += 1; prev_ap = True
-    return "".join(s_chars), (apos_cum if has_apos else None), has_apos
 
 
 def decode_v25(env: LexiconEnv, raw: str, raw_ctx: str, user_cache: dict[str, dict[str, tuple[int, int]]] | None = None) -> list[str]:
@@ -71,14 +27,15 @@ def decode_v25(env: LexiconEnv, raw: str, raw_ctx: str, user_cache: dict[str, di
     ext = {} if is_single_syl else env.query_ext(s)
     dp: list[list[tuple[float, str, str, int, int]]] = [[] for _ in range(n + 1)]
     dp[0].append((0.0, prev_word, "", 0, 0))
-    beam = 16 if n <= 12 else 12
+    beam = 14 if n > 20 else 16
+    max_b = 12 if n > 18 else (20 if n > 12 else 24)
 
     def bg_bon(pw: str, w: str) -> float:
         if not pw or pw not in env.known_heads: return 0.0
         v = env.bigrams.get((pw, w))
         return 0.0 if (v is None or v <= -8.5) else min(3.2, max(0.0, 0.38 * (v + 8.5)))
 
-    def user_dp(sub: str, dict_hits):
+    def user_dp(sub: str, dict_hits, is_full_span: bool):
         if not user_cache or sub not in user_cache: return []
         dh_map, l1_top, out = dict(dict_hits) if dict_hits else {}, (dict_hits[0] if dict_hits else None), []
         for w, (f, mh) in user_cache[sub].items():
@@ -86,8 +43,19 @@ def decode_v25(env: LexiconEnv, raw: str, raw_ctx: str, user_cache: dict[str, di
             if len(w) >= 2:
                 if mh == 0 and dsc is None and w in env.known_multi: continue
                 base = dsc if dsc is not None else (-7.2 - 0.3 * len(w))
-                sc = min(-3.2, base + min(3.2, 1.20 * math.log(1.0 + mh))) if mh > 0 else min(base + min(0.65, 0.28 * math.log(1.0 + f)), (l1_top[1] - 0.18) if (l1_top and l1_top[0] != w and l1_top[1] >= -6.2) else -3.6)
+                if mh > 0:
+                    bon = min(2.2, 0.55 * math.log(1.0 + mh) * math.exp(-0.02 * 2.0))
+                    cap = (l1_top[1] - 0.10) if (mh < 3 and l1_top and l1_top[0] != w and l1_top[1] >= -6.0) else -3.4
+                    sc = min(base + bon, cap)
+                else:
+                    pbon = min(0.65, 0.28 * math.log(1.0 + f))
+                    cap = (l1_top[1] - 0.18) if (l1_top and l1_top[0] != w and l1_top[1] >= -6.2) else -3.6
+                    sc = min(base + pbon, cap)
                 out.append((w, sc))
+            elif is_full_span and mh >= 2:
+                base = dsc if dsc is not None else -9.8
+                bon = min(1.6, 0.50 * math.log(1.0 + (mh - 1)) * math.exp(-0.02 * 2.0))
+                out.append((w, min(-4.2, base + bon)))
         return sorted(out, key=lambda x: (-x[1], x[0]))
 
     for i in range(n):
@@ -103,11 +71,11 @@ def decode_v25(env: LexiconEnv, raw: str, raw_ctx: str, user_cache: dict[str, di
             cross = (apos_cum[j - 1] - apos_cum[i]) if apos_cum else 0
             is_full = (i == 0 and j == n)
             dict_hits = env.zh_lex.get(sub)
-            u_hits = user_dp(sub, dict_hits)
+            u_hits = user_dp(sub, dict_hits, is_full)
             for ents, pen, is_l2 in ((u_hits, 0.0, False), (dict_hits, 0.0, False), (ext.get(sub), -0.80, True)):
                 if not ents: continue
                 s_used = 0
-                for w, ru in ents[:24]:
+                for w, ru in ents[:max_b]:
                     if not is_full and len(w) == 1:
                         s_used += 1
                         if s_used > 6: continue
@@ -124,7 +92,7 @@ def decode_v25(env: LexiconEnv, raw: str, raw_ctx: str, user_cache: dict[str, di
                 for ents in (env.fuzzy_zh.get(norm), env.zh_lex.get(norm) if norm != sub else None):
                     if not ents: continue
                     s_used = 0
-                    for w, ru in ents[:16]:
+                    for w, ru in ents[:min(16, max_b)]:
                         if len(w) == 1 and (has_ex_s or (not is_full and s_used >= 6)):
                             continue
                         if len(w) == 1: s_used += 1
@@ -143,19 +111,23 @@ def decode_v25(env: LexiconEnv, raw: str, raw_ctx: str, user_cache: dict[str, di
         has_strong = bool(l1_top and l1_top[1] >= -6.8)
         dh_map = dict(dh)
         best = None
-        for w, (f, mh) in user_cache[s].items():
-            if len(w) < 2: continue
-            in_this = w in dh_map
-            known_other = (not in_this) and (w in env.known_multi)
-            if mh == 0 and known_other: continue
-            elig = (mh >= 3) or (mh >= 2 and not has_strong) or (mh == 0 and not has_strong and not in_this and not known_other and f >= 3)
-            if not elig: continue
-            sc = min(3.5, 1.2 * math.log(1.0 + (mh + 2 if mh > 0 else f)) * math.exp(-0.02 * 2.0))
-            tsc = dh_map.get(w, -9.0)
-            if best is None or sc > best[1] + 1e-3 or (abs(sc - best[1]) <= 1e-3 and (tsc > best[2] + 1e-3 or (abs(tsc - best[2]) <= 1e-3 and w < best[0]))):
-                best = (w, sc, tsc)
+        if not has_strong:
+            for w, (f, mh) in user_cache[s].items():
+                if len(w) < 2: continue
+                in_this = w in dh_map
+                known_other = (not in_this) and (w in env.known_multi)
+                if mh == 0 and known_other: continue
+                elig = (mh >= 2) or (mh == 0 and not in_this and not known_other and f >= 3)
+                if not elig: continue
+                sc = min(3.5, 1.2 * math.log(1.0 + (mh + 2 if mh > 0 else f)) * math.exp(-0.02 * 2.0))
+                tsc = dh_map.get(w, -9.0)
+                if best is None or sc > best[1] + 1e-3 or (abs(sc - best[1]) <= 1e-3 and (tsc > best[2] + 1e-3 or (abs(tsc - best[2]) <= 1e-3 and w < best[0]))):
+                    best = (w, sc, tsc)
         if best: pin_word = best[0]
 
+    if not has_apos and s in ext:
+        for w, sc in ext[s][:6]:
+            dp[n].append((lattice_uni(w, sc - 0.80) + zero_split_pen(w, s, True) - 0.26, w, w, 0, 1))
     dp[n].sort(key=lambda x: -x[0])
     full_cands, seen, clean_seen = [], ({pin_word} if pin_word else set()), set()
     for sc, _, t, fzc, segc in dp[n]:
@@ -163,7 +135,7 @@ def decode_v25(env: LexiconEnv, raw: str, raw_ctx: str, user_cache: dict[str, di
             seen.add(t)
             if fzc == 0 and len(full_cands) < 2: clean_seen.add(t)
             full_cands.append((t, sc, fzc > 0, segc))
-            if len(full_cands) >= 12: break
+            if len(full_cands) >= min(14, beam): break
 
     prog = []
     if not has_apos and s not in VALID_SYLLABLES and 2 <= n <= 16:
@@ -197,15 +169,21 @@ def decode_v25(env: LexiconEnv, raw: str, raw_ctx: str, user_cache: dict[str, di
 
     should_nn = len(full_cands) >= 2 and not is_single_syl and len(syls) != 1 and not (len(syls) == 2 and n <= 7 and not prev_ctx)
     if should_nn:
-        sl = full_cands[:6]
+        k_nn = 8 if len(syls) >= 4 else 6
+        sl = full_cands[:k_nn]
         has_clean = any(not x[2] and x[3] < len(x[0]) for x in sl[:3])
+        best_multi = max((x[1] for x in sl if x[3] >= 2), default=-99.0)
         nns = env.score_onnx([x[0] for x in sl], prev_ctx)
         w_nn = 0.48 if (len(syls) >= 4 or len(prev_ctx) >= 2) else 0.32
-        scored = [((1 - w_nn) * st + w_nn * (0.52 * nn) + (5.5 if (sg == 1 and not fz and len(t) >= 3 and st >= -6.8) else 0.0) + (-3.5 if (fz and has_clean) else (-1.5 if fz else 0.0)), item)
-                  for item, nn in zip(sl, nns) for t, st, fz, sg in [item]]
+        scored = []
+        for item, nn in zip(sl, nns):
+            t, st, fz, sg = item
+            wb = 5.5 if (sg == 1 and not fz and len(t) >= 3 and st >= -6.8) else (3.8 if (sg == 1 and not fz and len(t) == 4 and st >= -13.35 and st >= best_multi - 0.90) else 0.0)
+            fg = -3.5 if (fz and has_clean) else (-1.5 if fz else 0.0)
+            scored.append(((1 - w_nn) * st + w_nn * (0.52 * nn) + wb + fg, item))
         orig0 = scored[0][0]; spairs = sorted(scored, key=lambda p: -p[0])
         top = ([sl[0]] + [x[1] for x in spairs if x[1][0] != sl[0][0]]) if (spairs[0][1][0] != sl[0][0] and spairs[0][0] - orig0 < 0.35) else [x[1] for x in spairs]
-        full_cands = top + full_cands[6:]
+        full_cands = top + full_cands[k_nn:]
 
     head = full_cands[0] if full_cands else None
     rep_head = bool(head and head[3] >= len(head[0]) >= 2 and prog_dedup and prog_dedup[0][1] > head[1] + 0.5)
@@ -287,6 +265,8 @@ def run_eval() -> int:
         assert oov_checked > 50, f"OOV personal recall too low: {oov_checked}"
         print(f"   Personal-dict v3 guard: 14/14 common Top-1 preserved | OOV promoted={oov_checked}")
     print(f"   (Fuzzy-prot={s2_t1}/{len(s2_prot)} | Single-syl Top-1={s8_t1_ok}/{len(s8_t1_items)})")
+    from eval_day1_and_midlen import run_day1_and_midlen_gates  # noqa: E402
+    run_day1_and_midlen_gates(env25, decode_v25)
     print("\n✅ ALL GOLDEN REGRESSION GATES PASSED!")
     return 0
 

@@ -133,9 +133,9 @@ internal object DecoderScorer {
             val pnodes = if (split > 0) prune(dp[split], 3) else zeroRoot
             if (tail.length in 2..5 && (split == 0 || !FuzzyPinyinMatcher.VALID_SYLLABLES.contains(tail))) {
                 if (includeUser) {
-                    for ((w, ub) in userDb.getAbbrBoostCandidates(tail)) {
+                    for ((w, ub) in userDb.getAbbrBoostCandidates(tail, snap.knownMultiWords)) {
                         for (pn in pnodes) {
-                            val sc = pn.score - 6.2f + ub + bigramBonus(pn.lastWord, w, snap, userDb, true) - (if (split == 0) 0.55f else 0.95f)
+                            val sc = pn.score + ub + bigramBonus(pn.lastWord, w, snap, userDb, true) - (if (split == 0) 0.55f else 0.95f)
                             raw.add(ScoredCandidate(pn.text + w, sc, n, isProgressive = true))
                         }
                     }

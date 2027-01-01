@@ -103,12 +103,15 @@ class CandidateAdapter(
         holder.tv.text = if (item.isCloud) "☁ ${item.display}" else item.display
         val len = item.display.length
         if (!isGrid) {
+            val effLen = len + if (item.isCloud) 1 else 0
             val (sp, padDp, minDp) = when {
                 item.isEmoji -> Triple(22.0f, 12f, 48f)
-                len <= 5 -> Triple(20.5f, 15f, 60f)
-                len <= 8 -> Triple(18.5f, 12f, 60f)
-                len <= 12 -> Triple(16.5f, 10f, 60f)
-                else -> Triple(15.0f, 8f, 60f)
+                effLen <= 3 -> Triple(20.5f, 14f, 56f)
+                effLen == 4 -> Triple(19.0f, 11.5f, 56f)
+                effLen <= 6 -> Triple(18.0f, 10f, 56f)
+                effLen <= 9 -> Triple(17.0f, 10f, 56f)
+                effLen <= 12 -> Triple(16.0f, 9f, 56f)
+                else -> Triple(15.0f, 8f, 56f)
             }
             holder.tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
             val padPx = (padDp * density).toInt()

@@ -3,6 +3,7 @@ package com.tinyime.android
 import com.tinyime.android.engine.CandidateItem
 import com.tinyime.android.engine.FuzzyPinyinMatcher
 import com.tinyime.android.engine.OpenCcConverter
+import com.tinyime.android.engine.PickSource
 
 data class CompletedCommit(
     val fullPinyin: String,
@@ -14,7 +15,7 @@ data class CompletedCommit(
 
 /**
  * Manages segmented multi-step composing, post-commit next-word association state,
- * and cross-word bigram metadata within a 15s / 2s-undo conversation window.
+ * cross-message context validation, and undo-window metadata.
  */
 class ComposingSession {
     private val lockedSegments = ArrayList<Pair<String, String>>(6)
@@ -25,7 +26,10 @@ class ComposingSession {
     var lastAssocPrevWord: String = ""
     var lastCommitPinyin: String = ""; private set
     var lastCommitCanonical: String = ""; private set
+    var lastCommitDisplay: String = ""; private set
     var lastCommitPrevWord: String = ""; private set
+    var lastFreqDelta: Int = 1; private set
+    var lastManualDelta: Int = 1; private set
     private var lastCommitFieldKey: String = ""
     private var lastCommitAtMs: Long = 0L
 
@@ -82,15 +86,35 @@ class ComposingSession {
     fun resolveAssocChainPrevWord(fieldKey: String, nowMs: Long = System.currentTimeMillis()): String =
         if (nowMs - lastCommitAtMs <= 15_000L && lastCommitFieldKey == fieldKey && lastAssocPrevWord.isNotEmpty()) lastAssocPrevWord else ""
 
-    fun recordLastCommit(pinyin: String, canonical: String, prevWord: String, fieldKey: String, nowMs: Long = System.currentTimeMillis()) {
-        lastCommitPinyin = pinyin; lastCommitCanonical = canonical
-        lastCommitPrevWord = prevWord; lastCommitFieldKey = fieldKey; lastCommitAtMs = nowMs
+    fun recordLastCommit(
+        pinyin: String, canonical: String, prevWord: String, fieldKey: String,
+        freqDelta: Int = 1, manualDelta: Int = 1, display: String = canonical, nowMs: Long = System.currentTimeMillis()
+    ) {
+        lastCommitPinyin = pinyin; lastCommitCanonical = canonical; lastCommitDisplay = display
+        lastCommitPrevWord = prevWord; lastFreqDelta = freqDelta; lastManualDelta = manualDelta
+        lastCommitFieldKey = fieldKey; lastCommitAtMs = nowMs
     }
 
-    fun clearLastCommitMeta() { lastCommitCanonical = ""; lastCommitPrevWord = "" }
+    fun validatePrevCommitAgainstHost(cleanBeforeComposing: String, fieldKey: String) {
+        if (lastCommitCanonical.isEmpty() || hasLockedSegments()) return
+        val trimmed = cleanBeforeComposing.trimEnd()
+        val matched = trimmed.endsWith(lastCommitCanonical) ||
+            (lastCommitDisplay.isNotEmpty() && trimmed.endsWith(lastCommitDisplay))
+        if (fieldKey != lastCommitFieldKey || !matched) {
+            clearLastCommitMeta()
+        }
+    }
+
+    fun computeCommitDeltas(done: CompletedCommit, source: PickSource, autoCommit: Boolean): Pair<Int, Int> = when {
+        done.fullCanonical.length >= 2 && (done.isMultiStep || done.isCloud) -> 2 to 2
+        autoCommit || source == PickSource.TOP1 -> 1 to 0
+        else -> 1 to 1
+    }
+
+    fun clearLastCommitMeta() { lastCommitCanonical = ""; lastCommitDisplay = ""; lastCommitPrevWord = "" }
 
     fun canPenalizeLastCommit(nowMs: Long = System.currentTimeMillis()): Boolean =
-        lastCommitCanonical.isNotEmpty() && nowMs - lastCommitAtMs <= 2000L
+        lastCommitCanonical.isNotEmpty() && nowMs - lastCommitAtMs <= 4500L
 
     fun lockedDisplay(isTrad: Boolean, openCc: OpenCcConverter): String =
         if (isTrad) openCc.convert(lockedCanonical()) else lockedCanonical()
@@ -111,8 +135,12 @@ class ComposingSession {
         fun mergeCloudCandidates(existing: List<CandidateItem>, cloud: List<CandidateItem>): List<CandidateItem> {
             val seen = HashSet<String>(existing.size + cloud.size + 4)
             val out = ArrayList<CandidateItem>(existing.size + 2)
-            val first = existing.firstOrNull { !it.isCloud && !it.isEmoji }
+            val localList = existing.filter { !it.isCloud && !it.isEmoji }
+            val first = localList.firstOrNull()
             if (first != null && seen.add(first.canonical)) out.add(first)
+            if (first != null && first.canonical.length >= 4) {
+                localList.getOrNull(1)?.let { if (seen.add(it.canonical)) out.add(it) }
+            }
             var cloudAdded = 0
             for (c in cloud) {
                 if (seen.add(c.canonical)) { out.add(c); if (++cloudAdded >= 2) break }

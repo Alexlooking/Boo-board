@@ -91,7 +91,7 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
             TinyLog.i("IME", "StartInput pkg=$newPkg restart=$restarting keep=$keep rem=${session.remainingText().length}")
             prevLoggedPkg = newPkg; prevLoggedRestart = restarting
         }
-        if (!keep) { clearDecodingState(clearSession = true); session.clearSuggestions() }
+        if (!keep) { clearDecodingState(clearSession = true); session.clearSuggestions(); session.clearLastCommitMeta() }
         page = KeyboardPage.ALPHA; shifted = false
         val winSig = SmallWindowDetector.detectImmediate(this, info, panelController?.isFloating() == true)
         val preserveAutoFloat = samePkgRestart && panelController?.isFloating() == true && !winSig.isSmallWindow
@@ -132,8 +132,8 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
             KeyAction.LANG_SWITCH -> toggleZhEn()
             KeyAction.SPACE -> {
                 val top = barController?.displayedStrip?.firstOrNull() ?: currentCandidates.firstOrNull()
-                if (session.isNotEmpty() && top != null) onCandidatePicked(top, PickSource.TOP1)
-                else if (session.hasLockedSegments()) commitCompleted(session.finalizeLocked(), source = PickSource.TOP1)
+                if (session.isNotEmpty() && top != null) onCandidatePicked(top, PickSource.TOP1, autoCommit = true)
+                else if (session.hasLockedSegments()) commitCompleted(session.finalizeLocked(), source = PickSource.TOP1, autoCommit = true)
                 else { session.clearSuggestions(); currentInputConnection?.commitText(" ", 1); updateCandidateUi() }
             }
             KeyAction.ENTER -> if (session.isNotEmpty()) commitRawComposing() else {
@@ -155,7 +155,9 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         val lockedDisp = session.lockedDisplay(langMode == InputLangMode.ZH_HANT, engine.openCc)
         val rem = session.remainingText()
         val rawBefore = runCatching { currentInputConnection?.getTextBeforeCursor(24, 0)?.toString().orEmpty() }.getOrDefault("")
-        val cleanCtx = if (isSecureInput || langMode == InputLangMode.EN) "" else InputHostHelper.extractCleanPrefixContext(rawBefore, lockedDisp, rem, 8)
+        val hostPrefix = if (isSecureInput) "" else InputHostHelper.extractCleanPrefixContext(rawBefore, "", rem, 12)
+        session.validatePrevCommitAgainstHost(hostPrefix, "$lastPkg:$lastFieldId")
+        val cleanCtx = if (isSecureInput || langMode == InputLangMode.EN) "" else (hostPrefix + lockedDisp).takeLast(8)
         session.activePrevWord = if (cleanCtx.isEmpty()) "" else engine.resolvePrevWord(cleanCtx)
         currentInputConnection?.setComposingText(lockedDisp + rem, 1)
         if (rem.isEmpty()) { currentCandidates = listOf(CandidateItem(lockedDisp, session.lockedCanonical(), 10f, 0, isUserExact = true)); updateCandidateUi(); return }
@@ -181,45 +183,41 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         }
     }
 
-    private fun onCandidatePicked(item: CandidateItem, source: PickSource) {
+    private fun onCandidatePicked(item: CandidateItem, source: PickSource, autoCommit: Boolean = false) {
         val isAssoc = item.consumedLen == 0 && session.isEmpty()
         if (isAssoc) {
             engine.telemetry.recordAssocCommit()
             val curField = "$lastPkg:$lastFieldId"; val prev = session.resolveAssocChainPrevWord(curField)
-            currentInputConnection?.commitText(item.display, 1)
-            engine.recordAssocCommit(prev, item.canonical, isSecureInput)
-            onTextCommittedMeta("", item.canonical, prev, curField)
-            updateCandidateUi(); return
+            currentInputConnection?.commitText(item.display, 1); engine.recordAssocCommit(prev, item.canonical, isSecureInput)
+            onTextCommittedMeta("", item.canonical, prev, curField, display = item.display); updateCandidateUi(); return
         }
         rescoreJob?.cancel(); cloudJob?.cancel(); engine.cloudClient.abortInFlight()
         val done = session.selectCandidate(item)
         val learnPy = if (done != null && !done.isMultiStep && item.isProgressive && item.canonicalPinyin.isNotEmpty()) item.canonicalPinyin else ""
-        if (done != null) commitCompleted(done, learnPy, source) else { panelController?.setSingleCharFilter(false); updateDecoding() }
+        if (done != null) commitCompleted(done, learnPy, source, autoCommit) else { panelController?.setSingleCharFilter(false); updateDecoding() }
     }
 
-    private fun commitCompleted(done: CompletedCommit?, learnPyOverride: String = "", source: PickSource = PickSource.TOP1) {
+    private fun commitCompleted(done: CompletedCommit?, learnPyOverride: String = "", source: PickSource = PickSource.TOP1, autoCommit: Boolean = false) {
         if (done == null) return
         val disp = if (langMode == InputLangMode.ZH_HANT) engine.openCc.convert(done.fullCanonical) else done.fullCanonical
-        currentInputConnection?.commitText(disp, 1)
-        val curField = "$lastPkg:$lastFieldId"
+        currentInputConnection?.commitText(disp, 1); val curField = "$lastPkg:$lastFieldId"
         if (!done.isEmoji) {
             if (!isSecureInput) {
-                if (done.isMultiStep) engine.telemetry.recordSegmentedCommit() else engine.telemetry.recordSingleCommit(source)
+                if (done.isMultiStep) engine.telemetry.recordSegmentedCommit(done.fullCanonical.length)
+                else engine.telemetry.recordSingleCommit(source, done.fullCanonical.length)
             }
-            val learnPy = learnPyOverride.ifEmpty { done.fullPinyin }
-            val prevWord = session.resolveCommitPrevWord(curField)
-            engine.recordCommit(learnPy, done.fullCanonical, isSecureInput, if (done.fullCanonical.length >= 2 && (done.isMultiStep || done.isCloud)) 3 else 1, prevWord)
-            onTextCommittedMeta(learnPy, done.fullCanonical, prevWord, curField)
-        } else {
-            session.clearLastCommitMeta(); session.clearSuggestions(); panelController?.recordEmojiUse(done.fullCanonical)
-        }
+            val learnPy = learnPyOverride.ifEmpty { done.fullPinyin }; val prevWord = session.resolveCommitPrevWord(curField)
+            val (fDelta, mDelta) = session.computeCommitDeltas(done, source, autoCommit)
+            engine.recordCommit(learnPy, done.fullCanonical, isSecureInput, fDelta, mDelta, prevWord)
+            onTextCommittedMeta(learnPy, done.fullCanonical, prevWord, curField, fDelta, mDelta, disp)
+        } else { session.clearLastCommitMeta(); session.clearSuggestions(); panelController?.recordEmojiUse(done.fullCanonical) }
         currentCandidates = emptyList(); barController?.clearDisplay()
         panelController?.apply { setSingleCharFilter(false); if (activePanel == ActivePanel.EXPANDED) showPanel(ActivePanel.KEYBOARD) }
         updateCandidateUi()
     }
 
-    private fun onTextCommittedMeta(pinyin: String, canonical: String, prevWord: String, curField: String) {
-        session.recordLastCommit(pinyin, canonical, prevWord, curField)
+    private fun onTextCommittedMeta(pinyin: String, canonical: String, prevWord: String, curField: String, fDelta: Int = 1, mDelta: Int = 1, display: String = canonical) {
+        session.recordLastCommit(pinyin, canonical, prevWord, curField, fDelta, mDelta, display)
         session.nextSuggestions = engine.predictNextWords(canonical, langMode, isSecureInput)
         session.lastAssocPrevWord = if (session.nextSuggestions.isNotEmpty()) canonical else ""
     }
@@ -227,7 +225,7 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
     private fun commitCurrentOrDirect(text: String) {
         if (session.isNotEmpty()) {
             val first = barController?.displayedStrip?.firstOrNull() ?: currentCandidates.firstOrNull()
-            if (first != null && langMode != InputLangMode.EN) onCandidatePicked(first, PickSource.TOP1) else commitRawComposing()
+            if (first != null && langMode != InputLangMode.EN) onCandidatePicked(first, PickSource.TOP1, autoCommit = true) else commitRawComposing()
         }
         if (text.none { it in '\u4e00'..'\u9fff' }) session.clearLastCommitMeta()
         session.clearSuggestions(); currentInputConnection?.commitText(text, 1); updateCandidateUi()
@@ -243,11 +241,10 @@ class TinyImeService : InputMethodService(), GboardKeyboardView.Listener {
         if (session.backspace()) { updateDecoding(); return }
         val hadAssoc = session.nextSuggestions.isNotEmpty(); session.clearSuggestions()
         if (session.canPenalizeLastCommit()) {
-            engine.penalizeBackspace(session.lastCommitPinyin, session.lastCommitCanonical, isSecureInput, session.lastCommitPrevWord)
+            engine.penalizeBackspace(session.lastCommitPinyin, session.lastCommitCanonical, isSecureInput, session.lastCommitPrevWord, session.lastFreqDelta, session.lastManualDelta)
             session.clearLastCommitMeta()
         }
-        if (hadAssoc) updateCandidateUi()
-        sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        if (hadAssoc) updateCandidateUi(); sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
     }
 
     private fun switchPage(target: KeyboardPage, clearAssoc: Boolean) {

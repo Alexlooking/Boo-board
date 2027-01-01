@@ -89,7 +89,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
 
         val snap = data
         val isSingleSyl = !hasApos && FuzzyPinyinMatcher.VALID_SYLLABLES.contains(s)
-        val effBeam = when { n > 18 -> 10; n > 12 -> 12; else -> beam }
+        val effBeam = if (n > 20) 14 else beam
         val extBundle = if (!isSingleSyl && extDb?.isReady == true && n >= 3 && (n <= 10 || FuzzyPinyinMatcher.splitBest(s).isNotEmpty())) {
             extDb.lookupDecodeBundle(s, fuzzyEnabled, fuzzyLnFh)
         } else null
@@ -102,6 +102,12 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
             }
         }
 
+        if (!hasApos && extBundle != null) {
+            for ((w, sc) in extBundle.fullExact.take(6)) {
+                val zp = FuzzyPinyinMatcher.zeroInitialSplitPenalty(w, s, isL2 = true)
+                dp[n].add(DpNode(DecoderScorer.latticeUni(w, sc - 0.80f) + zp - 0.26f, w, w, 0, 1))
+            }
+        }
         val fullDp = DecoderScorer.prune(dp[n], effBeam)
         val cleanSeen = HashSet<String>(4)
         for (i in 0 until minOf(2, fullDp.size)) if (fullDp[i].fuzzyCount == 0) cleanSeen.add(fullDp[i].text)
@@ -182,7 +188,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
         fuzzyEnabled: Boolean, fuzzyLnFh: Boolean, beam: Int,
         extSpans: Map<String, List<Pair<String, Float>>>, prevWord: String, aposCum: IntArray? = null
     ): Array<MutableList<DpNode>> {
-        val maxBucket = if (n > 12) 10 else 24
+        val maxBucket = when { n > 18 -> 12; n > 12 -> 20; else -> 24 }
         val dp = Array<MutableList<DpNode>>(n + 1) { ArrayList() }
         dp[0].add(DpNode(0f, prevWord, "", 0, 0))
         for (i in 0 until n) {
@@ -194,7 +200,7 @@ class PinyinDecoder(private val userDb: UserLexiconDb, private val extDb: ExtLex
                 val isFull = i == 0 && j == n
                 val sub = s.substring(i, j)
                 val dictHits = snap.zhLexicon[sub]
-                val userHits = if (includeUserDict) userDb.getDpCandidates(sub, dictHits, snap.knownMultiWords) else emptyList()
+                val userHits = if (includeUserDict) userDb.getDpCandidates(sub, dictHits, snap.knownMultiWords, isFullSpan = isFull) else emptyList()
                 if (userHits.isNotEmpty()) expandEntries(userHits, active, dp[j], snap, includeUserDict, sub, isFull, crossApos, maxPerBucket = maxBucket)
                 if (dictHits != null) expandEntries(dictHits, active, dp[j], snap, includeUserDict, sub, isFull, crossApos, maxPerBucket = maxBucket)
                 extSpans[sub]?.let { expandEntries(it, active, dp[j], snap, includeUserDict, sub, isFull, crossApos, -0.80f, isL2 = true, maxPerBucket = maxBucket) }

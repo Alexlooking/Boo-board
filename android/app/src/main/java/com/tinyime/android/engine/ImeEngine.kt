@@ -135,14 +135,17 @@ class ImeEngine(context: Context) {
         val sylCount = FuzzyPinyinMatcher.splitBest(cleanPy).size
         if (sylCount <= 1 || (sylCount == 2 && cleanPy.length <= 7 && prefixContext.isEmpty())) return null
 
-        val pinned = fastCands.filter { it.isUserExact || it.isCloud }
+        val pinned = fastCands.filter { it.isUserExact }
+        val cloudItems = fastCands.filter { it.isCloud }
         val row1Prog = fastCands.take(3).filter { it.isProgressive && !it.isUserExact && !it.isCloud }
         val fullPool = fastCands.filter { !it.isUserExact && !it.isCloud && !it.isProgressive && it.consumedLen == rawPinyin.length }
         val restPool = fastCands.filter { !it.isUserExact && !it.isCloud && !row1Prog.contains(it) && !(it.consumedLen == rawPinyin.length && !it.isProgressive) }
         if (fullPool.size <= 1) return null
 
-        val topSlice = fullPool.take(6); var skippedBusy = false
+        val sliceCap = if (sylCount >= 4) 8 else 6
+        val topSlice = fullPool.take(sliceCap); var skippedBusy = false
         val hasCleanExact = topSlice.take(3).any { !it.isFuzzy && it.segCount < it.canonical.length }
+        val bestMultiStat = topSlice.filter { it.segCount >= 2 }.maxOfOrNull { it.statScore } ?: -99f
         val wNn = if (sylCount >= 4 || prefixContext.length >= 2) 0.48 else 0.32
         val wSt = 1.0 - wNn
         val rerankedTop = withTimeoutOrNull(timeoutMs) {
@@ -153,7 +156,12 @@ class ImeEngine(context: Context) {
                 recordWindow(nnLatencyWindow, (System.nanoTime() - t0) / 1_000_000.0)
                 val scored = topSlice.indices.map { i ->
                     val item = topSlice[i]
-                    val wholeBon = if (item.segCount == 1 && !item.isFuzzy && item.canonical.length >= 3 && item.statScore >= -6.8f) 5.5 else 0.0
+                    val wholeBon = when {
+                        item.segCount == 1 && !item.isFuzzy && item.canonical.length >= 3 && item.statScore >= -6.8f -> 5.5
+                        item.segCount == 1 && !item.isFuzzy && item.canonical.length == 4 &&
+                            item.statScore >= -13.35f && item.statScore >= bestMultiStat - 0.90f -> 3.8
+                        else -> 0.0
+                    }
                     val fzGuard = if (item.isFuzzy && hasCleanExact) -3.50 else if (item.isFuzzy) -1.50 else 0.0
                     (wSt * item.statScore + wNn * (0.52 * nnScores[i]) + wholeBon + fzGuard) to item
                 }
@@ -177,7 +185,8 @@ class ImeEngine(context: Context) {
         if (seen.add(rerankedTop.first().display)) merged.add(rerankedTop.first())
         if (!progWasFirst) for (item in row1Prog) if (seen.add(item.display)) merged.add(item)
         for (item in rerankedTop.drop(1)) if (seen.add(item.display)) merged.add(item)
-        for (item in fullPool.drop(6)) if (seen.add(item.display)) merged.add(item)
+        for (item in cloudItems) if (seen.add(item.display)) merged.add(item)
+        for (item in fullPool.drop(sliceCap)) if (seen.add(item.display)) merged.add(item)
         for (item in restPool) if (seen.add(item.display)) merged.add(item)
         return merged
     }
@@ -199,10 +208,13 @@ class ImeEngine(context: Context) {
         }
     }
 
-    fun recordCommit(pinyin: String, canonicalWord: String, isSecure: Boolean, boostWeight: Int = 1, prevWord: String = "") {
+    fun recordCommit(
+        pinyin: String, canonicalWord: String, isSecure: Boolean,
+        freqDelta: Int = 1, manualDelta: Int = 1, prevWord: String = ""
+    ) {
         if (!isSecure) {
             val normPy = pinyin.lowercase().filter { it in 'a'..'z' }
-            if (normPy.isNotEmpty()) userDb.recordCommit(normPy, canonicalWord, boostWeight)
+            if (normPy.isNotEmpty()) userDb.recordCommit(normPy, canonicalWord, freqDelta, manualDelta)
             if (prevWord.isNotEmpty()) userDb.recordBigram(prevWord, canonicalWord)
             decoder.invalidateCache()
         }
@@ -212,11 +224,14 @@ class ImeEngine(context: Context) {
         if (!isSecure && prevWord.isNotEmpty()) { userDb.recordBigram(prevWord, canonicalWord); decoder.invalidateCache() }
     }
 
-    fun penalizeBackspace(pinyin: String, canonicalWord: String, isSecure: Boolean, prevWord: String = "") {
+    fun penalizeBackspace(
+        pinyin: String, canonicalWord: String, isSecure: Boolean,
+        prevWord: String = "", freqPenalty: Int = 2, manualPenalty: Int = 2
+    ) {
         if (!isSecure) {
             telemetry.recordUndoBackspace()
             val normPy = pinyin.lowercase().filter { it in 'a'..'z' }
-            if (normPy.isNotEmpty()) userDb.penalizeBackspace(normPy, canonicalWord)
+            if (normPy.isNotEmpty()) userDb.penalizeBackspace(normPy, canonicalWord, freqPenalty, manualPenalty)
             if (prevWord.isNotEmpty()) userDb.penalizeBigram(prevWord, canonicalWord)
             decoder.invalidateCache()
         }

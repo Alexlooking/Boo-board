@@ -123,8 +123,8 @@ jobs:
             OUT_NAME="Boo-board-${{ github.ref_name }}.apk"
             ARTIFACT_NAME="Boo-board-${{ github.ref_name }}-${{ github.run_number }}"
           else
-            OUT_NAME="Boo-board-v2.5.0-beta.1-${SHORT_SHA}.apk"
-            ARTIFACT_NAME="Boo-board-v2.5.0-beta.1-${{ github.run_number }}"
+            OUT_NAME="Boo-board-v2.5.0-${SHORT_SHA}.apk"
+            ARTIFACT_NAME="Boo-board-v2.5.0-${{ github.run_number }}"
           fi
           cp "$APK_RAW" "android/app/build/outputs/apk/debug/${OUT_NAME}"
           echo "APK_NAME=${OUT_NAME}" >> "$GITHUB_ENV"
@@ -168,7 +168,7 @@ jobs:
             echo "$REL_HEADING"
             echo ""
             if [[ "$TAG_NAME" == *-* ]]; then
-              echo "> ⚠️ 本版本为内测预览版（Pre-release），不会顶替正式版 Latest 标记；使用相同固定签名，可直接覆盖安装并自动将本地个人词库平滑迁移至 v3 分级架构。"
+              echo "> ⚠️ 本版本为内测预览版（Pre-release），不会顶替正式版 Latest 标记；使用相同固定签名，可直接覆盖安装并完整保留全部本地 \`user_words\` 个人词条（同时在 v4 迁移时自动清理被污染的 \`user_bigrams\`）。"
               echo ""
             fi
             cat /tmp/changelog_section.md
@@ -182,7 +182,11 @@ jobs:
             echo "- 文件名：\`${{ env.APK_NAME }}\`"
             echo "- 文件大小：\`${APK_SIZE_MB} MB\`"
             echo "- SHA-256：\`${APK_SHA256}\`"
-            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || echo "v2.4.0")
+            if [[ "$TAG_NAME" == *-* ]]; then
+              PREV_TAG=$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || echo "v2.4.0")
+            else
+              PREV_TAG=$(git describe --tags --abbrev=0 --exclude '*-*' "${TAG_NAME}^" 2>/dev/null || echo "v2.4.0")
+            fi
             if [ "$TAG_NAME" != "$PREV_TAG" ]; then
               echo ""
               echo "**完整提交对比**：https://github.com/Alexlooking/Boo-board/compare/${PREV_TAG}...${TAG_NAME}"
